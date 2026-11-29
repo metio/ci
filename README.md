@@ -17,7 +17,7 @@ language or build tool, so every project gets the same gates from one place.
 | [`golang.yml`](.github/workflows/golang.yml) | Go projects — build, race tests, vet, staticcheck, gosec, gofumpt, govulncheck, and (auto-detected) arch-go and envtest |
 | [`clojure.yml`](.github/workflows/clojure.yml) | Clojure projects — test, clj-kondo, eastwood + splint, cljfmt, and clj-watson vulnerabilities, all through `deps.edn` aliases, with the downloaded dependencies cached per job |
 | [`rust.yml`](.github/workflows/rust.yml) | Rust projects — build and test with the locked dependencies, rustfmt, clippy with warnings as errors, and (with a `deny.toml`) cargo-deny |
-| [`hugo.yml`](.github/workflows/hugo.yml) | Hugo websites — build with the caller's `@docs` tools, htmltest when configured, and the gh-pages deploy from `main` |
+| [`hugo.yml`](.github/workflows/hugo.yml) | Hugo websites — build with the caller's `@docs` tools, htmltest when configured, and the deploy from `main` to GitHub Pages or Cloudflare Pages |
 | [`maven.yml`](.github/workflows/maven.yml) | Maven (JVM) projects — the POM-driven build plus a javadoc gate, with the local repository cached |
 | [`maven-central-release.yml`](.github/workflows/maven-central-release.yml) | Maven Central releases — the change and quota gates, the signed deploy, and the GitHub release |
 
@@ -175,10 +175,24 @@ action from its `.breto.edn`, which names `@docs`, so CI builds with the same
 optional `prepare` command, builds the site in `source`, and checks the result
 with htmltest when a config exists: `htmltest-config`, or else the first of
 `.htmltest.yml` and `htmltest.yml` in the repository root and then in `source`.
-Its `DirectoryPath` is relative to the repository root. The `deploy` job pushes
-the site to `gh-pages` with `cname` as its domain, only for a push, a schedule
-or a manual run on `branch` (`main` by default); without a `cname`, nothing is
-deployed. The calling job grants `contents: write` for that push.
+Its `DirectoryPath` is relative to the repository root. The site is deployed
+only for a push, a schedule or a manual run on `branch` (`main` by default), to
+one of two targets:
+
+- `cname` set: the `deploy` job pushes the site to `gh-pages` with `cname` as
+  its domain.
+- `cloudflare-project` set: the `deploy-cloudflare` job uploads the site to that
+  Cloudflare Pages project with `wrangler pages deploy`, as a deployment of
+  `branch` stamped with the commit. It reads the secrets `CLOUDFLARE_API_TOKEN`
+  (an API token with the account permission *Cloudflare Pages: Edit*) and
+  `CLOUDFLARE_ACCOUNT_ID`, which the caller passes explicitly. Cloudflare
+  publishes the upload as production when `branch` is the project's production
+  branch.
+
+Without either, nothing is deployed, and a call setting both fails in the
+`build` job. Both deploy jobs share one concurrency group, so a repository runs
+one deploy at a time. The calling job grants `contents: write`, which the
+`deploy` job asks for; `deploy-cloudflare` itself runs with `contents: read`.
 
 ```yaml
 # .github/workflows/website.yml in a project with a Hugo site in docs/
@@ -206,9 +220,25 @@ jobs:
       cname: example.projects.metio.wtf
 ```
 
+For Cloudflare Pages, the call names the project and passes the two secrets:
+
+```yaml
+  website:
+    name: Website
+    uses: metio/ci/.github/workflows/hugo.yml@<sha>
+    permissions:
+      contents: write
+    with:
+      source: docs
+      cloudflare-project: example
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+```
+
 The inputs are `runs-on`, `source` (`.` by default), `prepare`,
-`htmltest-config`, `cname`, `branch` and `build-timeout-minutes` (30 by
-default).
+`htmltest-config`, `cname`, `cloudflare-project`, `branch` and
+`build-timeout-minutes` (30 by default).
 
 ### Maven
 
