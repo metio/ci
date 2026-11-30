@@ -171,6 +171,9 @@ runs:
           esac
         done <<< "$REGISTRIES"
         breto update "${published[@]}"
+        if breto --help 2>&1 | grep -q "^  allow "; then
+          breto allow --dir "$PROJECT"
+        fi
         out="${RUNNER_TEMP}/breto/env"
         breto env --dir "$PROJECT" --shell github > "$out"
         cat "$out" >> "$GITHUB_ENV"
