@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: Warm cache
+
+# Reusable workflow that saves the breto cache on the default branch. A run
+# restores only the caches of its own ref and of the default branch, so a
+# repository whose CI runs only on pull requests and in the merge queue never
+# shares a cache between runs: every run installs every package again. Called
+# from a workflow that runs on main, each combination runs the breto action as
+# the caller's CI runs it, and the action saves its cache under the key that
+# CI computes. The action computes the key; a combination whose runner,
+# project or registries differ from the CI job's warms a key nobody reads.
+#
+#   on:
+#     push:
+#       branches: [main]
+#     schedule:
+#       - cron: 23 4 * * MON
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#   jobs:
+#     warm:
+#       name: Warm
+#       uses: metio/ci/.github/workflows/warm-cache.yml@<sha>
+#       with:
+#         combinations: |
+#           [{"runs-on": "ubuntu-latest"},
+#            {"runs-on": "ubuntu-26.04", "project": "web-extension",
+#             "repository": "metio/pasejo-web-extension", "path": "web-extension"}]
+#
+# Each combination takes `runs-on`, `project` (default `.`) and `registries`
+# (default github:metio/toolchains), and optionally `repository` and `path`
+# for a project checked out from another repository, as the CI job checks it
+# out. The breto action pinned here must key its cache as the caller's pin
+# does; Renovate moves both pins together.
+on:
+  workflow_call:
+    inputs:
+      combinations:
+        description: >
+          JSON list of the breto setups to warm, one object per setup with
+          the keys runs-on, project, registries, repository and path.
+        type: string
+        default: '[{"runs-on": "ubuntu-latest"}]'
+
+permissions:
+  contents: read
+
+jobs:
+  breto:
+    name: breto ${{ matrix.runs-on }} ${{ matrix.project || '.' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.combinations) }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - if: matrix.repository != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ matrix.repository }}
+          path: ${{ matrix.path }}
+          persist-credentials: false
+      - uses: metio/ci/breto@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+        with:
+          project: ${{ matrix.project || '.' }}
+          registries: ${{ matrix.registries || 'github:metio/toolchains' }}
