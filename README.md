@@ -20,6 +20,7 @@ language or build tool, so every project gets the same gates from one place.
 | [`hugo.yml`](.github/workflows/hugo.yml) | Hugo websites — build with the caller's `@docs` tools, htmltest when configured, and the deploy from `main` to GitHub Pages or Cloudflare Pages |
 | [`maven.yml`](.github/workflows/maven.yml) | Maven (JVM) projects — the POM-driven build plus a javadoc gate, with the local repository cached |
 | [`maven-central-release.yml`](.github/workflows/maven-central-release.yml) | Maven Central releases — the change and quota gates, the signed deploy, and the GitHub release |
+| [`warm-cache.yml`](.github/workflows/warm-cache.yml) | Every repository whose CI runs only on pull requests — saves the [`breto`](#breto) cache on `main`, where pull request and merge-queue runs can restore it |
 
 More languages/tools follow the same shape.
 
@@ -319,6 +320,42 @@ The caller provides the secrets `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_TOKEN`,
 `GPG_SECRET_KEY_BASE64` and `GPG_SECRET_KEY_PASSWORD`. `deploy-args` adds
 arguments to the deploy, such as `--projects a --also-make` to publish only part
 of a reactor.
+
+### Warm cache
+
+A run restores only the caches of its own ref and of the default branch. CI that
+runs only on pull requests and in the merge queue therefore saves every cache
+under a ref no later run reads, and each run installs its breto packages from
+scratch. `warm-cache.yml` runs the [`breto`](#breto) action on `main` for each
+setup the caller's CI uses, so the action saves its cache under the key those
+jobs compute:
+
+```yaml
+# .github/workflows/warm-cache.yml in any project
+name: Warm cache
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: 23 4 * * MON   # a new breto release changes the key
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warm:
+    name: Warm
+    uses: metio/ci/.github/workflows/warm-cache.yml@<sha>
+```
+
+`combinations` lists the setups as JSON, one object per runner and project:
+`runs-on`, `project` (default `.`), `registries` (default
+`github:metio/toolchains`), and `repository` with `path` for a project the CI
+job checks out from another repository. The default warms `ubuntu-latest` with
+the repository's own `.breto.edn`, which is what `lint.yml`, `rust.yml` and the
+other pipelines here set up. A setup that differs from the CI job's in any of
+these warms a key no run looks up. The caches of the language pipelines
+(cargo, Go modules, Maven, Clojure) are keyed inside those workflows and stay
+cold on pull requests unless the caller's CI also runs on `main`.
 
 ## Actions
 
