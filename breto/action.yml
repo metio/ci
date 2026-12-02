@@ -135,6 +135,26 @@ runs:
           printf ']}\n'
         } > "$config"
         echo "BRETO_CONFIG=${config}" >> "$GITHUB_ENV"
+        # The store names a published registry registry-LOCATION, with every / and :
+        # of its location replaced by -, as breto's remote/package-name does.
+        published=registry-metio-packages
+        while IFS= read -r dir; do
+          case "$dir" in
+            github:* | gitlab:*) location="${dir#*:}" ;;
+            "{"*)
+              location=$(printf '%s' "$dir" | sed -nE 's/.*:(github|gitlab|forgejo|gitea|url)[[:space:],]+"([^"]*)".*/\2/p')
+              if [ -z "$location" ]; then
+                echo "::error::no location in the registry map ${dir}"
+                exit 1
+              fi
+              location="${location#https://}"
+              location="${location%/}"
+              ;;
+            *) continue ;;
+          esac
+          published="${published} registry-$(printf '%s' "$location" | tr '/:' '--')"
+        done <<< "$REGISTRIES"
+        echo "published=${published}" >> "$GITHUB_OUTPUT"
         # The case patterns below carry their leading ( because bash 3.2, /bin/bash on
         # macOS, otherwise ends the command substitution at a pattern's closing paren.
         key=$({
@@ -148,29 +168,56 @@ runs:
           done <<< "$REGISTRIES"
         } | { if command -v sha256sum > /dev/null; then sha256sum; else shasum --algorithm 256; fi; } | cut -d ' ' -f 1)
         echo "key=${key}" >> "$GITHUB_OUTPUT"
-    - if: inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+    - id: restore
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.local/share/breto
-        key: breto-${{ steps.platform.outputs.asset }}-${{ steps.download.outputs.version }}-${{ steps.config.outputs.key }}
+        # The full key names the registry releases, which breto update decides
+        # only after the restore; the newest cache of the same configuration
+        # most likely holds them already.
+        key: breto-${{ steps.platform.outputs.asset }}-${{ steps.download.outputs.version }}-${{ steps.config.outputs.key }}-
         restore-keys: |
+          breto-${{ steps.platform.outputs.asset }}-${{ steps.download.outputs.version }}-${{ steps.config.outputs.key }}-
           breto-${{ steps.platform.outputs.asset }}-${{ steps.download.outputs.version }}-
           breto-${{ steps.platform.outputs.asset }}-
+    - id: registries
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PUBLISHED: ${{ steps.config.outputs.published }}
+        PREFIX: breto-${{ steps.platform.outputs.asset }}-${{ steps.download.outputs.version }}-${{ steps.config.outputs.key }}
+      run: |
+        set -euo pipefail
+        # Runs after the restore, so a restored cache never decides which
+        # release of a registry is active, and with it which package versions
+        # the project gets.
+        read -r -a published <<< "$PUBLISHED"
+        breto update "${published[@]}"
+        listing="${RUNNER_TEMP}/breto/list"
+        breto list > "$listing"
+        active="${RUNNER_TEMP}/breto/registries"
+        : > "$active"
+        for name in "${published[@]}"; do
+          # breto list prints each package with its versions, the active one marked with *.
+          version=$(awk -F '\t' -v name="$name" '
+            $1 == name { n = split($2, v, " "); for (i = 1; i <= n; i++) if (v[i] ~ /[*]$/) print substr(v[i], 1, length(v[i]) - 1) }
+          ' "$listing")
+          if [ -z "$version" ]; then
+            echo "::error::breto update left no active release of ${name}"
+            exit 1
+          fi
+          printf '%s %s\n' "$name" "$version" | tee -a "$active"
+        done
+        digest=$({ if command -v sha256sum > /dev/null; then sha256sum; else shasum --algorithm 256; fi; } < "$active" | cut -d ' ' -f 1)
+        echo "key=${PREFIX}-${digest}" >> "$GITHUB_OUTPUT"
     - id: env
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         PROJECT: ${{ steps.config.outputs.project }}
-        REGISTRIES: ${{ inputs.registries }}
       run: | # zizmor: ignore[github-env] breto validates variable names and delimits multi-line values
         set -euo pipefail
-        published=(registry-metio-packages)
-        while IFS= read -r dir; do
-          case "$dir" in
-            github:*) repo="${dir#github:}"; published+=("registry-${repo//\//-}") ;;
-          esac
-        done <<< "$REGISTRIES"
-        breto update "${published[@]}"
         if breto --help 2>&1 | grep -q "^  allow "; then
           breto allow --dir "$PROJECT"
         fi
@@ -180,3 +227,8 @@ runs:
         bin=$(sed -n 's/^BRETO_ENV_BIN=//p' "$out")
         if [ -n "$bin" ]; then echo "$bin" >> "$GITHUB_PATH"; fi
         echo "bin=${bin}" >> "$GITHUB_OUTPUT"
+    - if: inputs.cache == 'true' && steps.restore.outputs.cache-matched-key != steps.registries.outputs.key
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.local/share/breto
+        key: ${{ steps.registries.outputs.key }}

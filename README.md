@@ -390,6 +390,16 @@ signed releases, or a breto registry map for other hosts and signers:
       {:forgejo "codeberg.org/OWNER/REPO" :signature false}
 ```
 
+The cache key names the platform, the breto release, the configuration with the
+project's `.breto.edn` and the files of local registries, and the release each
+published registry resolves to. The action restores the newest cache of the same
+configuration, then runs `breto update` on the published registries, so a
+restored cache never decides which registry release is active, and keys the cache
+on the releases that update activated. It saves the cache after `breto env` only
+when that key differs from the one it restored, so a registry that moves a
+package to a new version produces one new cache, which later runs restore
+exactly.
+
 ### `babashka-executable`
 
 Turns an uberjar into self-contained executables for Linux and macOS on amd64 and
