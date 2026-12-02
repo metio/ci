@@ -70,15 +70,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: gate
-        uses: metio/ci/needs-release@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+        uses: metio/ci/needs-release@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           paths: ${{ inputs.paths }}
       - id: quota
         if: steps.gate.outputs.needed == 'true'
-        uses: metio/ci/central-quota@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+        uses: metio/ci/central-quota@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
       - id: version
         if: steps.gate.outputs.needed == 'true' && steps.quota.outputs.available == 'true'
-        uses: metio/ci/calver@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+        uses: metio/ci/calver@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
 
   central:
     name: Maven Central
@@ -91,7 +91,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: metio/ci/breto@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+      - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           registries: github:metio/toolchains
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -156,7 +156,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: notes
-        uses: metio/ci/release-notes@ea51f93c544bfae83c8aaa180ea6c5ff2e8da2b3 # 2026.11.29225659
+        uses: metio/ci/release-notes@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           version: ${{ needs.gate.outputs.version }}
           previous: ${{ needs.gate.outputs.last }}
