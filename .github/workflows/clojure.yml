@@ -22,6 +22,10 @@ name: Clojure
 #       name: Clojure       # so checks read "Clojure / test", "Clojure / lint", …
 #       uses: metio/ci/.github/workflows/clojure.yml@v1
 #
+# A caller whose CI runs only on pull requests and in the merge queue also
+# calls it with `warm-only: true` from a workflow on main (see README), so
+# those runs restore the dependency cache main saved.
+#
 # The caller keeps its own non-Clojure jobs and one all-green aggregate
 # (named "Verify") that lists this `clojure` job — that aggregate is the
 # single required check (see README).
@@ -36,13 +40,84 @@ on:
         description: Source roots for clj-kondo.
         type: string
         default: src test
+      warm-only:
+        description: >
+          Run only the dependencies job, which saves the dependency cache.
+          Call it from a workflow on main so pull request and merge-queue
+          runs restore that cache.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  # The cache holds the Maven and git dependencies and the tools jar of the
+  # deps.clj behind `clojure`. This job resolves every alias the other jobs
+  # run into it, so they restore a complete cache and download nothing; a
+  # cache saved by whichever of them finished first would lack the
+  # dependencies of the others. The key covers the deps.edn files, and the
+  # prefix fallback restores the previous cache, so a dependency change
+  # downloads only the delta. A run restores only the caches of its own ref
+  # and of the default branch, so pull request and merge-queue runs hit only
+  # when a `warm-only` call on main saved the key (see README).
+  dependencies:
+    name: dependencies
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: steps.restore.outputs.cache-hit != 'true'
+        uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+        with:
+          registries: github:metio/toolchains
+      # Maven Central answers bursts from the shared runner addresses with
+      # HTTP 429, and a failed resolution leaves nothing behind that a
+      # second attempt could not fetch, so each alias is retried with a
+      # doubling delay before the job gives up.
+      - if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          resolve() {
+            attempt=1
+            delay=15
+            until clojure -P -M:"$1"; do
+              if [ "$attempt" -ge 5 ]; then
+                echo "::error::resolving the dependencies of :$1 failed ${attempt} times"
+                return 1
+              fi
+              echo "::warning::resolving the dependencies of :$1 failed (attempt ${attempt}), retrying in ${delay}s"
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+          for alias in test eastwood splint cljfmt watson; do
+            resolve "$alias"
+          done
+      - if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+
   test:
     name: test
+    needs: dependencies
+    if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 30
     steps:
@@ -52,25 +127,22 @@ jobs:
       - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           registries: github:metio/toolchains
-      # The cache holds the Maven and git dependencies and the tools jar of
-      # the deps.clj behind `clojure`, which every run would otherwise
-      # download again. Each job resolves different aliases, so each keeps
-      # its own cache: a shared key is saved by whichever job finishes first
-      # and would lack the dependencies of the others. Keyed on the deps.edn
-      # files so a dependency change downloads only the delta; the prefix
-      # fallback restores the previous cache on a miss.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository
             ~/.gitlibs
             ~/.deps.clj
-          key: clojure-test-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
-          restore-keys: clojure-test-${{ runner.os }}-
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: steps.restore.outputs.cache-hit != 'true'
+        run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
       - run: clojure -M:test
 
   lint:
     name: lint
+    if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 15
     steps:
@@ -90,6 +162,8 @@ jobs:
 
   analyze:
     name: analyze
+    needs: dependencies
+    if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 20
     steps:
@@ -99,14 +173,17 @@ jobs:
       - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           registries: github:metio/toolchains
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository
             ~/.gitlibs
             ~/.deps.clj
-          key: clojure-analyze-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
-          restore-keys: clojure-analyze-${{ runner.os }}-
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: steps.restore.outputs.cache-hit != 'true'
+        run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
       # eastwood: deep analysis over macroexpanded code (reflection,
       # shadowing, suspicious expressions)
       - run: clojure -M:eastwood
@@ -115,6 +192,8 @@ jobs:
 
   format:
     name: format
+    needs: dependencies
+    if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 15
     steps:
@@ -124,18 +203,23 @@ jobs:
       - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           registries: github:metio/toolchains
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository
             ~/.gitlibs
             ~/.deps.clj
-          key: clojure-format-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
-          restore-keys: clojure-format-${{ runner.os }}-
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: steps.restore.outputs.cache-hit != 'true'
+        run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
       - run: clojure -M:cljfmt check
 
   vulnerabilities:
     name: vulnerabilities
+    needs: dependencies
+    if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 15
     steps:
@@ -145,14 +229,17 @@ jobs:
       - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
         with:
           registries: github:metio/toolchains
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository
             ~/.gitlibs
             ~/.deps.clj
-          key: clojure-vulnerabilities-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
-          restore-keys: clojure-vulnerabilities-${{ runner.os }}-
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: steps.restore.outputs.cache-hit != 'true'
+        run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
       # clj-watson against the GitHub advisory database; a reachable
       # advisory blocks merge. The token is only read, never written.
       - run: clojure -M:watson -p deps.edn -t github-advisory

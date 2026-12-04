@@ -15,7 +15,7 @@ language or build tool, so every project gets the same gates from one place.
 | [`baseline.yml`](.github/workflows/baseline.yml) | Every repository — secret scanning with [`leaks`](#leaks), the [DCO](#developer-certificate-of-origin) gate, REUSE compliance, the prose lint of [`harper`](#harper) and the [convention policies](#convention-policies) |
 | [`lint.yml`](.github/workflows/lint.yml) | Every project — `breto run ci-lint` (typos, yamllint, actionlint, zizmor, markdownlint) from the caller's `@lint` group |
 | [`golang.yml`](.github/workflows/golang.yml) | Go projects — build, race tests, vet, staticcheck, gosec, gofumpt, govulncheck, and (auto-detected) arch-go and envtest |
-| [`clojure.yml`](.github/workflows/clojure.yml) | Clojure projects — test, clj-kondo, eastwood + splint, cljfmt, and clj-watson vulnerabilities, all through `deps.edn` aliases, with the downloaded dependencies cached per job |
+| [`clojure.yml`](.github/workflows/clojure.yml) | Clojure projects — test, clj-kondo, eastwood + splint, cljfmt, and clj-watson vulnerabilities, all through `deps.edn` aliases, with the dependencies resolved once per run into a cache that `warm-only: true` saves on `main` |
 | [`rust.yml`](.github/workflows/rust.yml) | Rust projects — build and test with the locked dependencies, rustfmt, clippy with warnings as errors, and (with a `deny.toml`) cargo-deny |
 | [`hugo.yml`](.github/workflows/hugo.yml) | Hugo websites — build with the caller's `@docs` tools, htmltest when configured, and the deploy from `main` to GitHub Pages or Cloudflare Pages |
 | [`maven.yml`](.github/workflows/maven.yml) | Maven (JVM) projects — the POM-driven build plus a javadoc gate, with the local repository cached |
@@ -354,8 +354,28 @@ job checks out from another repository. The default warms `ubuntu-latest` with
 the repository's own `.breto.edn`, which is what `lint.yml`, `rust.yml` and the
 other pipelines here set up. A setup that differs from the CI job's in any of
 these warms a key no run looks up. The caches of the language pipelines
-(cargo, Go modules, Maven, Clojure) are keyed inside those workflows and stay
-cold on pull requests unless the caller's CI also runs on `main`.
+(cargo, Go modules, Maven) are keyed inside those workflows and stay cold on
+pull requests unless the caller's CI also runs on `main`.
+
+`clojure.yml` resolves the dependencies of every alias it runs in its
+`dependencies` job, retrying when Maven Central answers with an error, and
+saves them as one cache keyed on the `deps.edn` files. The other jobs restore
+that cache and download nothing. Called with `warm-only: true`, it runs only
+the `dependencies` job, so a job in the same warm-cache workflow saves the
+cache on `main` and pull request and merge-queue runs restore it. Add
+`deps.edn` to the `paths` filter if the workflow has one:
+
+```yaml
+jobs:
+  warm:
+    name: Warm
+    uses: metio/ci/.github/workflows/warm-cache.yml@<sha>
+  clojure:
+    name: Clojure
+    uses: metio/ci/.github/workflows/clojure.yml@<sha>
+    with:
+      warm-only: true
+```
 
 ## Actions
 
