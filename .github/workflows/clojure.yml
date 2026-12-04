@@ -83,11 +83,18 @@ jobs:
         with:
           registries: github:metio/toolchains
       # Maven Central answers bursts from the shared runner addresses with
-      # HTTP 429, and a failed resolution leaves nothing behind that a
-      # second attempt could not fetch, so each alias is retried with a
-      # doubling delay before the job gives up.
+      # HTTP 429, for minutes at a time, so each alias is retried with a
+      # doubling delay, and after the first failure every later resolution
+      # takes central from Google's mirror of Maven Central. The mirror goes into a user
+      # deps.edn under CLJ_CONFIG, which tools.deps merges over the root
+      # configuration's central entry; the cached ~/.m2 is the same either
+      # way.
       - if: steps.restore.outputs.cache-hit != 'true'
+        env:
+          MIRROR_CONFIG: ${{ runner.temp }}/clojure-mirror
         run: |
+          mkdir -p "$MIRROR_CONFIG"
+          printf '%s\n' '{:mvn/repos {"central" {:url "https://maven-central.storage-download.googleapis.com/maven2/"}}}' > "$MIRROR_CONFIG/deps.edn"
           resolve() {
             attempt=1
             delay=15
@@ -96,8 +103,9 @@ jobs:
                 echo "::error::resolving the dependencies of :$1 failed ${attempt} times"
                 return 1
               fi
-              echo "::warning::resolving the dependencies of :$1 failed (attempt ${attempt}), retrying in ${delay}s"
+              echo "::warning::resolving the dependencies of :$1 failed (attempt ${attempt}), retrying from the Maven Central mirror in ${delay}s"
               sleep "$delay"
+              export CLJ_CONFIG="$MIRROR_CONFIG"
               attempt=$((attempt + 1))
               delay=$((delay * 2))
             done
