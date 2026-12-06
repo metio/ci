@@ -23,6 +23,7 @@ jobs:
       breto: ${{ steps.paths.outputs.breto }}
       babashka-executable: ${{ steps.paths.outputs.babashka-executable }}
       clojure-deps: ${{ steps.paths.outputs.clojure-deps }}
+      container-release: ${{ steps.paths.outputs.container-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,6 +45,7 @@ jobs:
             echo "breto=$(touches '^(breto/|\.github/workflows/verify\.yml$)')"
             echo "babashka-executable=$(touches '^(babashka-executable/|\.github/workflows/verify\.yml$)')"
             echo "clojure-deps=$(touches '^((clojure-deps|test/clojure-deps)/|\.github/workflows/verify\.yml$)')"
+            echo "container-release=$(touches '^((container-release|test/container-release)/|\.github/workflows/verify\.yml$)')"
           } >> "$GITHUB_OUTPUT"
   lint:
     runs-on: ubuntu-latest
@@ -274,12 +276,25 @@ jobs:
           fi
           clojure -Spath -Sforce > /dev/null
           bb -e "(require 'clojure.data.csv)"
+  container-release:
+    # The licenses check runs before the build; a value it lets through lands
+    # verbatim in the image's label list.
+    needs: [changes]
+    if: needs.changes.outputs.container-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Accept SPDX expressions and refuse label injection
+        run: bash test/container-release/licenses.sh
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
     # consumers via golang.yml.
     name: Verify
-    needs: [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe, clojure-deps, clojure-deps-hit]
+    needs: [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe, clojure-deps, clojure-deps-hit, container-release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
