@@ -30,6 +30,13 @@ inputs:
     description: Extra build args (newline-separated); VERSION and COMMIT are always provided.
     required: false
     default: ""
+  licenses:
+    description: >
+      SPDX license expression of the image, the org.opencontainers.image.licenses
+      label, e.g. AGPL-3.0-or-later. Letters, digits and `. : + - ( )`, separated
+      by single spaces; anything else fails the step before the build.
+    required: false
+    default: 0BSD
   title:
     description: org.opencontainers.image.title label.
     required: false
@@ -55,6 +62,11 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Validate licenses
+      shell: bash
+      env:
+        LICENSES: ${{ inputs.licenses }}
+      run: bash "${GITHUB_ACTION_PATH}/licenses.sh"
     - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
     - id: buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -83,7 +95,7 @@ runs:
           ${{ inputs.image }}:${{ inputs.version }}
         labels: |
           org.opencontainers.image.title=${{ inputs.title }}
-          org.opencontainers.image.licenses=0BSD
+          org.opencontainers.image.licenses=${{ inputs.licenses }}
           org.opencontainers.image.vendor=metio
           org.opencontainers.image.url=https://github.com/${{ github.repository }}
           org.opencontainers.image.documentation=https://github.com/${{ github.repository }}

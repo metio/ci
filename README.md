@@ -715,6 +715,22 @@ it with cosign keyless. Needs `permissions: { id-token: write, packages: write, 
     version: ${{ steps.version.outputs.version }}
 ```
 
+`licenses` sets the `org.opencontainers.image.licenses` label and defaults to
+`0BSD`. An image of an AGPL project passes its own SPDX expression:
+
+```yaml
+- id: image
+  uses: metio/ci/container-release@<sha>
+  with:
+    image: ghcr.io/metio/kajero
+    version: ${{ steps.version.outputs.version }}
+    licenses: AGPL-3.0-or-later
+```
+
+The step refuses a `licenses` value that is empty or holds anything besides
+letters, digits and `. : + - ( )` separated by single spaces, so the value cannot
+add or override another label.
+
 ## One required check per layer
 
 Each workflow ends in **one** aggregate job — `Verify` for the PR gate (build,
