@@ -4,7 +4,7 @@
 
 # Exercises clojure-deps/resolve.sh with commands that fail like a rate-limited
 # tools.deps, against a local server that answers HEAD with HTTP 429 and,
-# under /wait/, a Retry-After of 5 seconds. Each case checks the outcome and
+# for a .pom under /wait/, a Retry-After of 5 seconds. Each case checks the outcome and
 # how long the script waited, so a retry that stopped honouring Retry-After,
 # or that waits although nothing asked for it, fails here.
 #
@@ -26,7 +26,7 @@ import http.server, sys
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.send_response(429)
-        if self.path.startswith("/wait/"):
+        if self.path.startswith("/wait/") and self.path.endswith(".pom"):
             self.send_header("Retry-After", "5")
         self.end_headers()
     def log_message(self, *args):
@@ -50,7 +50,9 @@ fail() {
 # flaky N PATH prints a refusal for PATH and fails until it has run N times.
 flaky() {
   printf 'n=$(cat "%s/count-%s" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "%s/count-%s"; ' "$work" "$2" "$work" "$2"
-  printf 'if [ "$n" -le %s ]; then echo "Error building classpath. HTTP 429 for http://127.0.0.1:%s%s"; exit 1; fi; ' "$1" "$port" "$3"
+  # The last line quotes the URL as babashka's ex-info message does.
+  printf 'if [ "$n" -le %s ]; then echo "Error building classpath. HTTP 429 for http://127.0.0.1:%s%s"; ' "$1" "$port" "$3"
+  printf 'echo "{:message \\"HTTP 429 for http://127.0.0.1:%s%s\\", :status 429}"; exit 1; fi; ' "$port" "$3"
   printf 'echo "CLJ_CONFIG=${CLJ_CONFIG:-unset}" > "%s/seen-%s"' "$work" "$2"
 }
 

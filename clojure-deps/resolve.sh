@@ -90,7 +90,7 @@ while IFS= read -r command; do
     if [ -n "$mirror" ] && [ "$mirrored" = false ]; then
       switching=true
     fi
-    refused=$(grep -oE 'HTTP 429 for https?://[^ ]+' "$log" | tail -n 1 | sed 's/^HTTP 429 for //')
+    refused=$(grep -oE 'HTTP 429 for https?://[^ ",]+' "$log" | tail -n 1 | sed 's/^HTTP 429 for //')
     if [ -n "$refused" ]; then
       case "$switching:$refused" in
         # The next run asks the mirror, so central's wait does not apply.
