@@ -22,6 +22,7 @@ jobs:
       harper: ${{ steps.paths.outputs.harper }}
       breto: ${{ steps.paths.outputs.breto }}
       babashka-executable: ${{ steps.paths.outputs.babashka-executable }}
+      clojure-deps: ${{ steps.paths.outputs.clojure-deps }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -42,6 +43,7 @@ jobs:
             echo "harper=$(touches '^((harper|breto)/|\.github/workflows/verify\.yml$)')"
             echo "breto=$(touches '^(breto/|\.github/workflows/verify\.yml$)')"
             echo "babashka-executable=$(touches '^(babashka-executable/|\.github/workflows/verify\.yml$)')"
+            echo "clojure-deps=$(touches '^((clojure-deps|test/clojure-deps)/|\.github/workflows/verify\.yml$)')"
           } >> "$GITHUB_OUTPUT"
   lint:
     runs-on: ubuntu-latest
@@ -206,12 +208,78 @@ jobs:
         env:
           OUTCOME: ${{ steps.flawed.outcome }}
         run: '[ "$OUTCOME" = failure ] || { echo "::error::the planted mistake went unreported"; exit 1; }'
+  clojure-deps:
+    # A key nobody saved before, so the action resolves, retrying, and saves.
+    needs: [changes]
+    if: needs.changes.outputs.clojure-deps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Retry against a local server that answers HTTP 429
+        run: bash test/clojure-deps/retry.sh
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          project: clojure-deps/testdata
+          registries: github:metio/toolchains
+      - id: cold
+        uses: ./clojure-deps # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+          key-prefix: clojure-deps-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          prepare: |
+            clojure -P
+            bb prepare
+      - name: Require a miss
+        env:
+          HIT: ${{ steps.cold.outputs.cache-hit }}
+        run: '[ "$HIT" = false ] || { echo "::error::a key unique to this run was found"; exit 1; }'
+  clojure-deps-hit:
+    # The cache the clojure-deps job saved holds every dependency, so the
+    # fixture resolves with central unreachable.
+    needs: [clojure-deps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          project: clojure-deps/testdata
+          registries: github:metio/toolchains
+      - id: warm
+        uses: ./clojure-deps # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+          key-prefix: clojure-deps-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          prepare: |
+            clojure -P
+            bb prepare
+      - name: Resolve with central unreachable
+        working-directory: clojure-deps/testdata
+        env:
+          HIT: ${{ steps.warm.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          [ "$HIT" = true ] || { echo "::error::the cache the clojure-deps job saved was not restored"; exit 1; }
+          export CLJ_CONFIG="${RUNNER_TEMP}/offline"
+          mkdir -p "$CLJ_CONFIG"
+          echo '{:mvn/repos {"central" {:url "https://127.0.0.1:9/"}}}' > "${CLJ_CONFIG}/deps.edn"
+          if clojure -Sdeps '{:deps {org.clojure/data.json {:mvn/version "2.3.1"}}}' -Spath -Sforce > /dev/null 2>&1; then
+            echo "::error::an artifact outside the cache resolved, so central was reachable"
+            exit 1
+          fi
+          clojure -Spath -Sforce > /dev/null
+          bb -e "(require 'clojure.data.csv)"
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
     # consumers via golang.yml.
     name: Verify
-    needs: [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe]
+    needs: [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe, clojure-deps, clojure-deps-hit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

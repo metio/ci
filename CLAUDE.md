@@ -21,6 +21,9 @@ the versioning live in one place. There is no application code here.
   (`wtf.metio.maven:maven-parent`) binds them into `verify`, so a gate is added in
   the POM, not here.
 - `calver/action.yml` — compute the next calendar version.
+- `clojure-deps/action.yml` — the Clojure dependency cache with retried
+  resolution for jobs outside `clojure.yml` (releases, native builds, bb tests);
+  `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it.
 - `needs-release/action.yml` — decide whether a release is warranted.
 - `detect-repo-type/action.yml` — classify a repo to drive the above.
 - `release-notes/`, `container-release/`, `cosign-sign-blob/` — release-pipeline

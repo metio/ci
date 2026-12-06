@@ -362,8 +362,10 @@ pull requests unless the caller's CI also runs on `main`.
 saves them as one cache keyed on the `deps.edn` files. The other jobs restore
 that cache and download nothing. Called with `warm-only: true`, it runs only
 the `dependencies` job, so a job in the same warm-cache workflow saves the
-cache on `main` and pull request and merge-queue runs restore it. Add
-`deps.edn` to the `paths` filter if the workflow has one:
+cache on `main` and pull request and merge-queue runs restore it. Jobs outside
+`clojure.yml` restore and warm their own cache with the
+[`clojure-deps`](#clojure-deps) action. Add `deps.edn` to the `paths` filter if
+the workflow has one:
 
 ```yaml
 jobs:
@@ -419,6 +421,47 @@ on the releases that update activated. It saves the cache after `breto env` only
 when that key differs from the one it restored, so a registry that moves a
 package to a new version produces one new cache, which later runs restore
 exactly.
+
+### `clojure-deps`
+
+Restores the Clojure dependency cache, runs the commands that download what the
+job needs, and saves the cache, for a job that runs `clojure` or `bb` outside
+[`clojure.yml`](#reusable-workflows): a release that runs the tests, a native
+build, a babashka test suite. The commands run with the tools of a
+[`breto`](#breto) step on `PATH`, one per line, each until it succeeds:
+
+```yaml
+- uses: metio/ci/breto@<sha>
+  with:
+    registries: github:metio/toolchains
+- uses: metio/ci/clojure-deps@<sha>
+  with:
+    prepare: |
+      clojure -P
+      clojure -P -T:build
+- run: sh dev/build-native.sh
+```
+
+A babashka project prepares with `bb prepare`, which downloads the `:deps` of
+`bb.edn`. The key names the runner's OS, the `deps.edn` and `bb.edn` files of the
+workspace and the commands, so jobs preparing different aliases keep separate
+caches. When that key is missing, the action restores the newest cache with the
+same `key-prefix` (default `clojure-deps`, which `clojure.yml` saves under too)
+and the commands download only what it lacks. It saves the cache on every ref
+whose key missed (`save: false` turns that off). A run reads only the caches of
+its own ref and of the default branch, so a workflow on `main` that calls the
+action, such as the release workflow or a warm-cache workflow, is what pull
+request and merge-queue runs restore.
+
+Maven Central answers bursts from the shared runner addresses with HTTP 429. A
+failed command runs again up to `attempts` times in all (default 4), after
+`delay` seconds (default 15), doubling each time, or after the `Retry-After` the
+refusing host names when that is longer, never longer than `max-wait` (default
+120). After the first failure central comes from `mirror` (default Google's
+mirror of Maven Central, `https://maven-central.storage-download.googleapis.com/maven2/`)
+through a user `deps.edn` under `CLJ_CONFIG`, which the action also exports to
+the later steps of the job; `mirror: ""` keeps central. Outputs: `cache-hit`,
+`key` and `mirror-used`.
 
 ### `babashka-executable`
 
