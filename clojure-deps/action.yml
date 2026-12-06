@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: clojure-deps
+description: >
+  Restore the Clojure dependency cache, resolve what a job needs into it with
+  retries when Maven Central rate-limits the runner, and save it, so a job
+  running clojure or bb outside clojure.yml, such as a release or a native
+  build, downloads nothing a cache already holds.
+
+inputs:
+  prepare:
+    description: >
+      The commands that download every dependency the job needs, one per
+      line, such as `clojure -P -M:test`, `clojure -P -T:build` or
+      `bb prepare`. They run in working-directory with clojure or bb on PATH,
+      so a breto step goes first. Each runs until it succeeds or attempts
+      runs have failed.
+    required: true
+  working-directory:
+    description: The directory the prepare commands run in, relative to the workspace.
+    default: .
+  attempts:
+    description: How often each prepare command runs before the step fails.
+    default: "4"
+  delay:
+    description: >
+      Seconds to wait after the first failed run, doubling after every
+      later one. A longer Retry-After from the refusing host wins.
+    default: "15"
+  max-wait:
+    description: The longest wait between two runs, in seconds.
+    default: "120"
+  mirror:
+    description: >
+      The repository that serves central after the first failed run, for
+      this step and the later steps of the job. Empty keeps central.
+    default: https://maven-central.storage-download.googleapis.com/maven2/
+  save:
+    description: Whether to save the cache when its key was not found.
+    default: "true"
+  key-prefix:
+    description: >
+      The start of the cache key. clojure.yml saves under clojure-deps, and
+      a key this action misses restores the newest cache with the same
+      prefix first, so the commands download only what that cache lacks.
+    default: clojure-deps
+
+outputs:
+  cache-hit:
+    description: Whether the cache of exactly these deps files and commands was restored.
+    value: ${{ steps.restore.outputs.cache-hit == 'true' }}
+  key:
+    description: The cache key.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  mirror-used:
+    description: Whether a failed run switched central to the mirror.
+    value: ${{ steps.resolve.outputs.mirror-used == 'true' }}
+
+runs:
+  using: composite
+  steps:
+    # The key names the commands, because two jobs preparing different
+    # aliases from the same deps.edn need different caches; one that finds
+    # the other's cache complete would skip its own downloads.
+    - id: digest
+      shell: bash
+      env:
+        PREPARE: ${{ inputs.prepare }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        if command -v sha256sum > /dev/null; then sum() { sha256sum; }; else sum() { shasum -a 256; }; fi
+        digest=$(printf '%s\n%s' "$WORKING_DIRECTORY" "$PREPARE" | sum | cut -c1-16)
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+          ~/.deps.clj
+        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ hashFiles('**/deps.edn', '**/bb.edn') }}-${{ steps.digest.outputs.digest }}
+        restore-keys: |
+          ${{ inputs.key-prefix }}-${{ runner.os }}-${{ hashFiles('**/deps.edn', '**/bb.edn') }}-
+          ${{ inputs.key-prefix }}-${{ runner.os }}-
+    - id: resolve
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PREPARE: ${{ inputs.prepare }}
+        ATTEMPTS: ${{ inputs.attempts }}
+        DELAY: ${{ inputs.delay }}
+        MAX_WAIT: ${{ inputs.max-wait }}
+        MIRROR: ${{ inputs.mirror }}
+        MIRROR_CONFIG: ${{ runner.temp }}/clojure-mirror
+      run: bash "${GITHUB_ACTION_PATH}/resolve.sh"
+    - if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+          ~/.deps.clj
+        key: ${{ steps.restore.outputs.cache-primary-key }}
