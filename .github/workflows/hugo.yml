@@ -205,7 +205,7 @@ jobs:
       cancel-in-progress: false
     env:
       # renovate: datasource=npm depName=wrangler
-      WRANGLER_VERSION: 4.169.1
+      WRANGLER_VERSION: 4.171.0
     steps:
       - env:
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
