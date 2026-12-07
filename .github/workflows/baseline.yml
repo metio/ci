@@ -22,7 +22,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: metio/ci/leaks@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+      - uses: metio/ci/leaks@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
   dco:
     name: dco
     if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
@@ -33,7 +33,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: metio/ci/dco@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+      - uses: metio/ci/dco@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
   reuse:
     name: reuse
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+      - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
         with:
           packages: uv@${{ env.UV_VERSION }} reuse@${{ env.REUSE_VERSION }}
       - run: reuse lint
@@ -60,7 +60,7 @@ jobs:
         with:
           persist-credentials: false
       # Findings stay warnings until every repository is fixed.
-      - uses: metio/ci/harper@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+      - uses: metio/ci/harper@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
         with:
           fail: "false"
   policy:
@@ -71,4 +71,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: metio/ci/policy-check@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+      - uses: metio/ci/policy-check@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309

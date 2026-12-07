@@ -40,7 +40,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: metio/ci/breto@ab7cce1a0db2c516488eefae2cabc93df12faa29 # 2026.12.2205642
+    - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
       with:
         packages: harper-cli@${{ inputs.harper-version }}
     - name: Lint the prose
