@@ -1,4 +1,4 @@
 ;; SPDX-FileCopyrightText: The ci Authors
 ;; SPDX-License-Identifier: 0BSD
 
-{:deps {org.clojure/data.json {:mvn/version "2.5.1"}}}
+{:deps {org.clojure/data.json {:mvn/version "2.5.2"}}}
