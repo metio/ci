@@ -40,6 +40,10 @@ on:
         description: Source roots for clj-kondo.
         type: string
         default: src test
+      test-timeout-minutes:
+        description: Time limit of the test job.
+        type: number
+        default: 30
       warm-only:
         description: >
           Run only the dependencies job, which saves the dependency cache.
@@ -127,7 +131,7 @@ jobs:
     needs: dependencies
     if: ${{ !inputs.warm-only }}
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.test-timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
