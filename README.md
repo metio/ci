@@ -168,6 +168,39 @@ jobs:
 
 The inputs are `runs-on` and `test-timeout-minutes` (30 by default).
 
+### Clojure
+
+The Clojure pipeline's contract, its jobs and its inputs are described at the
+top of [`clojure.yml`](.github/workflows/clojure.yml); its dependency cache is
+described under [Warm cache](#warm-cache). A suite that takes too long in one
+job runs in parallel shards with `test-shards`:
+
+```yaml
+jobs:
+  clojure:
+    name: Clojure
+    uses: metio/ci/.github/workflows/clojure.yml@<sha>
+    with:
+      test-shards: 4
+```
+
+A `test plan` job splits the test namespaces into that many shards, each
+`test shard N of M` job runs its namespaces with `clojure -M:test --focus <ns>
+…`, and the `test` job passes only when every shard passed, so the check
+`Clojure / test` keeps its name. The plan reads the `ns` form of every `.clj`
+and `.cljc` file under `test-paths` (default `test`) and takes the namespaces
+matching `test-namespace-pattern` (default `-test$`, kaocha's default
+`ns-patterns`). It weighs each by its file size and gives the heaviest
+remaining one to the lightest shard, so the same files always give the same
+shards and a namespace added later joins one without configuration. It fails
+when a namespace would be in no shard or in two. A suite whose test runner
+looks elsewhere sets the two inputs to match it, and a runner other than
+kaocha names its option for one namespace in `test-focus-option` (`-n` for the
+Cognitect test runner). kaocha loads every test namespace before it applies
+`--focus`, so each shard pays the JVM start and the load of the whole suite on
+top of its own tests, and more shards stop paying off once that load
+dominates. The default of 1 runs the whole suite in the `test` job.
+
 ### Hugo
 
 The Hugo pipeline installs the calling repo's tools with the [`breto`](#breto)
