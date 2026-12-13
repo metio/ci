@@ -21,6 +21,9 @@ the versioning live in one place. There is no application code here.
   (`wtf.metio.maven:maven-parent`) binds them into `verify`, so a gate is added in
   the POM, not here.
 - `calver/action.yml` — compute the next calendar version.
+- `clojure.yml` splits its test suite into parallel shards with `test-shards`;
+  the split is the `partition` step of its `test-plan` job, which
+  `test/clojure-test-shards/partition.sh` extracts with yq and tests.
 - `clojure-deps/action.yml` — the Clojure dependency cache with retried
   resolution for jobs outside `clojure.yml` (releases, native builds, bb tests);
   `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it.

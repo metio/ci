@@ -23,6 +23,7 @@ jobs:
       breto: ${{ steps.paths.outputs.breto }}
       babashka-executable: ${{ steps.paths.outputs.babashka-executable }}
       clojure-deps: ${{ steps.paths.outputs.clojure-deps }}
+      clojure-test-shards: ${{ steps.paths.outputs.clojure-test-shards }}
       container-release: ${{ steps.paths.outputs.container-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -45,6 +46,7 @@ jobs:
             echo "breto=$(touches '^(breto/|\.github/workflows/verify\.yml$)')"
             echo "babashka-executable=$(touches '^(babashka-executable/|\.github/workflows/verify\.yml$)')"
             echo "clojure-deps=$(touches '^((clojure-deps|test/clojure-deps)/|\.github/workflows/verify\.yml$)')"
+            echo "clojure-test-shards=$(touches '^(\.github/workflows/(clojure|verify)\.yml|test/clojure-test-shards/)')"
             echo "container-release=$(touches '^((container-release|test/container-release)/|\.github/workflows/verify\.yml$)')"
           } >> "$GITHUB_OUTPUT"
   lint:
@@ -276,6 +278,20 @@ jobs:
           fi
           clojure -Spath -Sforce > /dev/null
           bb -e "(require 'clojure.data.csv)"
+  clojure-test-shards:
+    needs: [changes]
+    if: needs.changes.outputs.clojure-test-shards == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Split fixture test trees into shards with clojure.yml's test-plan step
+        run: bash test/clojure-test-shards/partition.sh
   container-release:
     # The licenses check runs before the build; a value it lets through lands
     # verbatim in the image's label list.
@@ -294,7 +310,9 @@ jobs:
     # new jobs are covered automatically. Mirrors the pattern this repo gives
     # consumers via golang.yml.
     name: Verify
-    needs: [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe, clojure-deps, clojure-deps-hit, container-release]
+    needs:
+      [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
+       clojure-deps, clojure-deps-hit, clojure-test-shards, container-release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

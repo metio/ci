@@ -41,9 +41,34 @@ on:
         type: string
         default: src test
       test-timeout-minutes:
-        description: Time limit of the test job.
+        description: Time limit of the test job, and of each test shard.
         type: number
         default: 30
+      test-shards:
+        description: >
+          Number of parallel jobs the test namespaces are split across. 1
+          runs the whole suite in the test job.
+        type: number
+        default: 1
+      test-paths:
+        description: >
+          Directories holding the test namespaces, separated by spaces, which
+          the test shards split. They match the test runner's test paths.
+        type: string
+        default: test
+      test-namespace-pattern:
+        description: >
+          Extended regular expression a namespace name matches to be split
+          across the test shards. The default is kaocha's default ns-patterns.
+        type: string
+        default: "-test$"
+      test-focus-option:
+        description: >
+          The option of the :test alias that runs one namespace, given once
+          per namespace of a shard: --focus for kaocha, -n for the Cognitect
+          test runner.
+        type: string
+        default: --focus
       warm-only:
         description: >
           Run only the dependencies job, which saves the dependency cache.
@@ -126,12 +151,128 @@ jobs:
             ~/.deps.clj
           key: ${{ steps.restore.outputs.cache-primary-key }}
 
-  test:
-    name: test
-    needs: dependencies
-    if: ${{ !inputs.warm-only }}
+  # With test-shards above 1, test-plan splits the test namespaces into that
+  # many shards, test-shard runs each in a job of its own, and the test job
+  # only reports whether every shard passed, so the check a caller sees keeps
+  # its name. The split is recomputed from the files on every run: a namespace
+  # added later lands in a shard without configuration.
+  test-plan:
+    name: test plan
+    if: ${{ !inputs.warm-only && inputs.test-shards > 1 }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.partition.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Every file under the test paths whose ns form names a namespace
+      # matching the pattern is one unit of work, weighted by its size in
+      # bytes. The units go, heaviest first and by name among equals, to the
+      # shard with the least weight so far (the lowest-numbered one among
+      # equals), so the same files always give the same shards. A namespace
+      # with map metadata before its name takes the name of its file's path.
+      # The step then checks that every namespace it found is in exactly one
+      # shard and that no shard is empty, and fails otherwise.
+      - id: partition
+        name: Split the test namespaces into shards
+        env:
+          SHARDS: ${{ inputs.test-shards }}
+          TEST_PATHS: ${{ inputs.test-paths }}
+          NS_PATTERN: ${{ inputs.test-namespace-pattern }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$SHARDS" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "::error::test-shards must be a positive whole number, not ${SHARDS}"
+            exit 1
+          fi
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          : > "${work}/files"
+          # shellcheck disable=SC2086 # the input is deliberately word-split
+          for root in $TEST_PATHS; do
+            if [ ! -d "$root" ]; then
+              echo "::error::the test path ${root} is not a directory"
+              exit 1
+            fi
+            root=${root%/}
+            while IFS= read -r file; do
+              ns=$(awk '
+                !found && /^[[:space:]]*\(ns([[:space:]]|$)/ { found = 1; sub(/^[[:space:]]*\(ns/, "") }
+                found {
+                  n = split($0, tokens, /[[:space:]]+/)
+                  for (i = 1; i <= n; i++) {
+                    token = tokens[i]
+                    if (token == "" || token ~ /^\^:/) continue
+                    if (token ~ /^[\^#;"]/) { print "?"; exit }
+                    sub(/\).*$/, "", token)
+                    print token
+                    exit
+                  }
+                }' "$file")
+              [ -n "$ns" ] || continue
+              if [ "$ns" = "?" ]; then
+                relative=${file#"$root"/}
+                ns=$(printf '%s' "${relative%.*}" | tr '/_' '.-')
+              fi
+              printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$ns" >> "${work}/files"
+            done < <(find "$root" -type f \( -name '*.clj' -o -name '*.cljc' \))
+          done
+          # One line per namespace, a .clj and a .cljc of the same namespace
+          # weighing as the larger of the two.
+          awk -F '\t' '$2 ~ ENVIRON["NS_PATTERN"] { if (!($2 in weight) || $1 > weight[$2]) weight[$2] = $1 }
+            END { for (ns in weight) print weight[ns] "\t" ns }' "${work}/files" |
+            LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 > "${work}/namespaces"
+          count=$(wc -l < "${work}/namespaces" | tr -d ' ')
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no namespace under ${TEST_PATHS} matches ${NS_PATTERN}"
+            exit 1
+          fi
+          shards=$SHARDS
+          if [ "$shards" -gt "$count" ]; then
+            echo "::notice::${count} test namespaces fill only ${count} of ${SHARDS} shards"
+            shards=$count
+          fi
+          awk -F '\t' -v shards="$shards" '{
+              best = 1
+              for (s = 2; s <= shards; s++) if (load[s] + 0 < load[best] + 0) best = s
+              load[best] += $1
+              print best "\t" $2 "\t" $1
+            }' "${work}/namespaces" > "${work}/assigned"
+          cut -f2 "${work}/namespaces" | LC_ALL=C sort > "${work}/expected"
+          cut -f2 "${work}/assigned" | LC_ALL=C sort > "${work}/actual"
+          if ! cmp -s "${work}/expected" "${work}/actual"; then
+            echo "::error::the shards do not hold every test namespace exactly once"
+            diff "${work}/expected" "${work}/actual" || true
+            exit 1
+          fi
+          used=$(cut -f1 "${work}/assigned" | LC_ALL=C sort -un | wc -l | tr -d ' ')
+          if [ "$used" -ne "$shards" ]; then
+            echo "::error::${used} of ${shards} shards hold a namespace"
+            exit 1
+          fi
+          {
+            echo "| shard | namespaces | bytes |"
+            echo "| ---: | ---: | ---: |"
+            awk -F '\t' '{ n[$1]++; b[$1] += $3 } END { for (s in n) print "| " s " | " n[s] " | " b[s] " |" }' "${work}/assigned" | LC_ALL=C sort -t '|' -k2,2n
+          } >> "$GITHUB_STEP_SUMMARY"
+          matrix=$(jq -cRn --argjson of "$shards" '
+            [inputs | split("\t") | {shard: (.[0] | tonumber), ns: .[1]}]
+            | group_by(.shard)
+            | {include: map({shard: .[0].shard, of: $of, namespaces: (map(.ns) | sort | join(" "))})}' < "${work}/assigned")
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "${count} test namespaces in ${shards} shards"
+
+  test-shard:
+    name: test shard ${{ matrix.shard }} of ${{ matrix.of }}
+    needs: [dependencies, test-plan]
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.test-timeout-minutes }}
+    strategy:
+      # Every shard runs to the end, so one red run names every failing test.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.test-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -150,7 +291,62 @@ jobs:
           restore-keys: clojure-deps-${{ runner.os }}-
       - if: steps.restore.outputs.cache-hit != 'true'
         run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
-      - run: clojure -M:test
+      - env:
+          NAMESPACES: ${{ matrix.namespaces }}
+          FOCUS: ${{ inputs.test-focus-option }}
+        run: |
+          set -euo pipefail
+          args=()
+          # shellcheck disable=SC2086 # the namespaces are deliberately word-split
+          for ns in $NAMESPACES; do
+            args+=("$FOCUS" "$ns")
+          done
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "::error::this shard holds no namespace"
+            exit 1
+          fi
+          clojure -M:test "${args[@]}"
+
+  test:
+    name: test
+    needs: [dependencies, test-plan, test-shard]
+    if: ${{ !cancelled() && !inputs.warm-only && (inputs.test-shards > 1 || needs.dependencies.result == 'success') }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.test-timeout-minutes }}
+    steps:
+      - if: inputs.test-shards > 1
+        name: Check that every test shard passed
+        env:
+          PLAN: ${{ needs.test-plan.result }}
+          SHARDS: ${{ needs.test-shard.result }}
+        run: |
+          if [ "$PLAN" != success ] || [ "$SHARDS" != success ]; then
+            echo "::error::the test plan ended ${PLAN} and the test shards ${SHARDS}"
+            exit 1
+          fi
+          echo "every test shard passed"
+      - if: inputs.test-shards <= 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - if: inputs.test-shards <= 1
+        uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+        with:
+          registries: github:metio/toolchains
+      - if: inputs.test-shards <= 1
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: clojure-deps-${{ runner.os }}-${{ hashFiles('**/deps.edn') }}
+          restore-keys: clojure-deps-${{ runner.os }}-
+      - if: inputs.test-shards <= 1 && steps.restore.outputs.cache-hit != 'true'
+        run: echo "::warning::the dependency cache of this deps.edn was not restored, so this job downloads from Maven Central"
+      - if: inputs.test-shards <= 1
+        run: clojure -M:test
 
   lint:
     name: lint
