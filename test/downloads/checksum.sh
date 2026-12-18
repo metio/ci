@@ -40,15 +40,17 @@ sha256() {
   if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum --algorithm 256 "$1"; fi | cut -d ' ' -f 1
 }
 
-# archive OUT DIR FILE makes the tar.gz OUT holding DIR/FILE (DIR may be .),
-# whose FILE is a script printing its content's name.
+# archive OUT DIR FILE makes the tar.gz OUT holding DIR/FILE, or FILE alone
+# when DIR is empty, as the conftest asset holds it; FILE is a script printing
+# the archive's name. GNU tar does not match a member ./conftest by the
+# name conftest, so the member names follow the real assets exactly.
 archive() {
   local out=$1 dir=$2 file=$3 src
   src=$(mktemp -d "${work}/src.XXXXXX")
   mkdir -p "${src}/${dir}"
   printf '#!/bin/sh\necho %s\n' "$out" > "${src}/${dir}/${file}"
   chmod +x "${src}/${dir}/${file}"
-  tar -czf "$out" -C "$src" "${dir}/${file}"
+  if [ -n "$dir" ]; then tar -czf "$out" -C "$src" "${dir}/${file}"; else tar -czf "$out" -C "$src" "$file"; fi
 }
 
 failures=0
@@ -86,8 +88,8 @@ expect() {
 
 archive "${work}/git-cliff.tar.gz" git-cliff-9.9.9 git-cliff
 archive "${work}/git-cliff-tampered.tar.gz" git-cliff-9.9.9 git-cliff
-archive "${work}/conftest.tar.gz" . conftest
-archive "${work}/conftest-tampered.tar.gz" . conftest
+archive "${work}/conftest.tar.gz" "" conftest
+archive "${work}/conftest-tampered.tar.gz" "" conftest
 cliff_sum=$(sha256 "${work}/git-cliff.tar.gz")
 conftest_sum=$(sha256 "${work}/conftest.tar.gz")
 
