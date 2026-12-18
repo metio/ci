@@ -230,6 +230,8 @@ jobs:
         with:
           project: clojure-deps/testdata
           registries: github:metio/toolchains
+      - name: Switch the real resolver to the mirror after a refused attempt
+        run: bash test/clojure-deps/mirror.sh
       - id: cold
         uses: ./clojure-deps # zizmor: ignore[self-repository] dogfoods the action of this commit
         with:

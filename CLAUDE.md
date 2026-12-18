@@ -26,7 +26,9 @@ the versioning live in one place. There is no application code here.
   `test/clojure-test-shards/partition.sh` extracts with yq and tests.
 - `clojure-deps/action.yml` — the Clojure dependency cache with retried
   resolution for jobs outside `clojure.yml` (releases, native builds, bb tests);
-  `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it.
+  `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it, and
+  `test/clojure-deps/mirror.sh` checks that the real resolver asks only the
+  mirror after the switch.
 - `needs-release/action.yml` — decide whether a release is warranted.
 - `detect-repo-type/action.yml` — classify a repo to drive the above.
 - `release-notes/`, `container-release/`, `cosign-sign-blob/` — release-pipeline
