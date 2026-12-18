@@ -325,9 +325,14 @@ with no Java sources), and the shared `runs-on`.
 `maven-central-release.yml` releases a project inheriting `maven-parent` on its
 monthly slot (see [`central-quota`](#central-quota)). The `gate` job asks
 [`needs-release`](#needs-release) whether `paths` changed since the last release
-and `central-quota` whether the month's budget has room; only then does the
-`central` job set the calendar version, sign and deploy through the `release`
-profile, and the `github` job create the release that `central-quota` counts.
+and `central-quota` whether the month's budget has room. Only then does the
+`tag` job create the release that both gates read, before the `central` job sets
+the calendar version, signs and deploys through the `release` profile, so a
+deploy is never left without its tag. A deploy that fails outright makes the
+`withdraw` job delete the release and its tag again; a cancelled one keeps them,
+because its upload may already have reached Central. The `github` job renders
+the notes with git-cliff afterwards and attaches them to the release; re-running
+it alone is safe.
 
 ```yaml
 # .github/workflows/release.yml in a Maven project

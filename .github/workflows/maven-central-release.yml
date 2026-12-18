@@ -82,9 +82,32 @@ jobs:
         if: steps.gate.outputs.needed == 'true' && steps.quota.outputs.available == 'true'
         uses: metio/ci/calver@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
 
+  tag:
+    # needs-release bounds the changes by the last tag and central-quota counts
+    # GitHub releases, so the release exists before the deploy: a deploy that
+    # landed without it would be invisible to the next run, which would deploy
+    # the same changes again. The notes are rendered afterwards, so fetching
+    # git-cliff cannot stand between the deploy and its tag.
+    name: Tag
+    needs: [gate]
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: >
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION"
+          --notes "Release notes for $VERSION follow once the release is on Maven Central."
+
   central:
     name: Maven Central
-    needs: [gate]
+    needs: [gate, tag]
     if: needs.gate.outputs.release == 'true'
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 60
@@ -144,8 +167,9 @@ jobs:
             deploy
 
   github:
-    # central-quota counts GitHub releases, so a failed deploy must not create one.
-    name: GitHub Release
+    # Re-running this job alone renders the notes again; the release already
+    # exists, so a failure here never leads to a second deploy.
+    name: Release Notes
     needs: [gate, central]
     if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -162,9 +186,28 @@ jobs:
         with:
           version: ${{ needs.gate.outputs.version }}
           previous: ${{ needs.gate.outputs.last }}
-      - name: Create the release
+      - name: Attach the notes to the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.gate.outputs.version }}
           NOTES: ${{ steps.notes.outputs.file }}
-        run: gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "$NOTES"
+        run: gh release edit "$VERSION" --notes-file "$NOTES"
+
+  withdraw:
+    # A deploy that failed outright published nothing, so its release would only
+    # hide the pending changes from the next run. A cancelled deploy keeps its
+    # release, since the upload may already have reached Central.
+    name: Withdraw
+    needs: [gate, tag, central]
+    if: always() && needs.tag.result == 'success' && needs.central.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the release and its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: gh release delete "$VERSION" --cleanup-tag --yes
