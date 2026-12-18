@@ -88,7 +88,10 @@ jobs:
       - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
         with:
           registries: github:metio/toolchains
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # Restores the build job's repository and never saves it: this job stops
+      # at package, so a repository saved here would lack the plugins bound to
+      # verify, and an exact hit would keep it that way.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.m2/repository
           key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
