@@ -44,6 +44,14 @@ inputs:
     required: false
     # renovate: datasource=github-releases depName=orhun/git-cliff
     default: "2.10.1"
+  git-cliff-sha256:
+    description: >
+      SHA-256 of the git-cliff-<version>-x86_64-unknown-linux-gnu.tar.gz asset
+      of git-cliff-version. A release asset can be replaced under the same
+      name, so the version pins the name and this digest pins the bytes; a
+      different version needs its own digest. Bump it together with the version.
+    required: false
+    default: "6abe8a3e112b266dd00abf9089a8052ddf7314f39e1c53e192edf0652abca4eb"
 
 outputs:
   file:
@@ -53,9 +61,32 @@ outputs:
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: install
+      name: Install git-cliff
+      shell: bash
       env:
         GIT_CLIFF_VERSION: ${{ inputs.git-cliff-version }}
+        GIT_CLIFF_SHA256: ${{ inputs.git-cliff-sha256 }}
+      run: |
+        set -euo pipefail
+        # sha256sum --check passes a checksum file without a well-formed line,
+        # so an empty or malformed digest is refused here.
+        if ! printf '%s' "$GIT_CLIFF_SHA256" | grep -Eqx '[0-9a-f]{64}'; then
+          echo "::error::GIT_CLIFF_SHA256 is not a SHA-256 digest"
+          exit 1
+        fi
+        work="$(mktemp -d)"
+        archive="${work}/git-cliff.tar.gz"
+        curl -fsSL -o "$archive" "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+        # Nothing of the archive is unpacked or run unless its bytes match the
+        # pinned digest.
+        echo "${GIT_CLIFF_SHA256}  ${archive}" > "${work}/checksum"
+        if command -v sha256sum > /dev/null; then sha256sum --check "${work}/checksum"; else shasum --algorithm 256 --check "${work}/checksum"; fi
+        tar -xzf "$archive" -C "$work"
+        sudo install -m 0755 "${work}/git-cliff-${GIT_CLIFF_VERSION}/git-cliff" /usr/local/bin/git-cliff
+        rm -rf "$work"
+    - shell: bash
+      env:
         VERSION: ${{ inputs.version }}
         PREVIOUS: ${{ inputs.previous }}
         OUTPUT: ${{ inputs.output }}
@@ -67,8 +98,6 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         set -euo pipefail
-        curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /tmp
-        sudo mv "/tmp/git-cliff-${GIT_CLIFF_VERSION}/git-cliff" /usr/local/bin/git-cliff
         # --tag labels the still-uncreated release so the config header renders
         # this version; --tag-pattern scopes release boundaries to this repo's tags.
         cliff_args=(

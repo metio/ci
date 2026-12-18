@@ -33,6 +33,9 @@ the versioning live in one place. There is no application code here.
 - `detect-repo-type/action.yml` — classify a repo to drive the above.
 - `release-notes/`, `container-release/`, `cosign-sign-blob/` — release-pipeline
   composite actions (git-cliff notes, multi-arch image + cosign, blob signing).
+  release-notes and policy-check install git-cliff and conftest only when the
+  archive matches the SHA-256 input pinned beside the version input; bump both
+  together. `test/downloads/checksum.sh` tests the install steps.
 - `central-quota/action.yml` — the shared Maven Central budget (7 releases per
   org per month). Holds the canonical list of Central-publishing repos and the
   monthly slot calendar that goes with it; see the README section.
