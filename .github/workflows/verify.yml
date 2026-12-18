@@ -27,6 +27,7 @@ jobs:
       container-release: ${{ steps.paths.outputs.container-release }}
       needs-release: ${{ steps.paths.outputs.needs-release }}
       maven-central-release: ${{ steps.paths.outputs.maven-central-release }}
+      downloads: ${{ steps.paths.outputs.downloads }}
       workflow-caches: ${{ steps.paths.outputs.workflow-caches }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -53,6 +54,7 @@ jobs:
             echo "container-release=$(touches '^((container-release|test/container-release)/|\.github/workflows/verify\.yml$)')"
             echo "needs-release=$(touches '^((needs-release|test/needs-release)/|\.github/workflows/verify\.yml$)')"
             echo "maven-central-release=$(touches '^(\.github/workflows/(maven-central-release|verify)\.yml|test/maven-central-release/)')"
+            echo "downloads=$(touches '^((release-notes|policy-check|test/downloads)/|\.github/workflows/verify\.yml$)')"
             echo "workflow-caches=$(touches '^(\.github/workflows/(golang|maven|rust|verify)\.yml|test/workflow-caches/)')"
           } >> "$GITHUB_OUTPUT"
   lint:
@@ -363,6 +365,22 @@ jobs:
           packages: yq
       - name: Check the cache keys and savers of the reusable workflows
         run: bash test/workflow-caches/keys.sh
+  downloads:
+    # release-notes and policy-check install a downloaded binary only when its
+    # bytes match the pinned SHA-256.
+    needs: [changes]
+    if: needs.changes.outputs.downloads == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Install only archives matching the pinned digest
+        run: bash test/downloads/checksum.sh
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
@@ -371,7 +389,7 @@ jobs:
     needs:
       [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
-       maven-central-release, workflow-caches]
+       maven-central-release, workflow-caches, downloads]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
