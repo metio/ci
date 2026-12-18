@@ -331,6 +331,7 @@ jobs:
   maven-central-release:
     # calver and release-notes run only on Linux x86_64, so the jobs calling
     # them must not follow the caller's runs-on.
+    # The tag precedes the deploy, so a deploy is never left untagged.
     needs: [changes]
     if: needs.changes.outputs.maven-central-release == 'true'
     runs-on: ubuntu-latest
@@ -344,6 +345,8 @@ jobs:
           packages: yq
       - name: Run the Linux x86_64 jobs on ubuntu-latest
         run: bash test/maven-central-release/runners.sh
+      - name: Tag the release before the deploy
+        run: bash test/maven-central-release/tag-order.sh
   workflow-caches:
     # An exact key hit skips the save, so each shared key has one saver and a
     # target/ cache is keyed on the toolchain.
