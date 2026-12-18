@@ -13,7 +13,7 @@ description: >
 
 inputs:
   paths:
-    description: Space-separated paths that, when changed since the last release, warrant a release (e.g. "go.mod main.go internal api").
+    description: Space-separated git pathspecs that, when changed since the last release, warrant a release (e.g. "go.mod main.go internal api" or "*.edn LICENSES"). Patterns reach git unexpanded, so they also match files deleted since the last release.
     required: true
   tag-match:
     description: Optional glob selecting which tags count as this unit's releases (git describe --match), e.g. "myapp-*" in a monorepo with per-unit tag prefixes. Empty considers every tag.
@@ -62,7 +62,11 @@ runs:
         # on: a release skipped because the check broke looks exactly like a
         # release skipped because nothing changed.
         status=0
-        # word-split PATHS into pathspecs deliberately.
+        # word-split PATHS into pathspecs deliberately, with pathname expansion
+        # off: a pattern such as *.edn must reach git as a pathspec, which also
+        # matches files deleted since the last release. Expanded by bash, it
+        # names only the files the working tree still holds.
+        set -f
         # shellcheck disable=SC2086
         git diff --quiet "$last"..HEAD -- $PATHS || status=$?
         case "$status" in
