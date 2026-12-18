@@ -609,6 +609,10 @@ scheduled run no-ops on a quiet period. Needs a full-history checkout:
   run: echo "releasing ${{ steps.gate.outputs.last }} → next"
 ```
 
+Each entry of `paths` is a git pathspec and reaches git unexpanded, so a pattern
+such as `*.edn` also matches a file deleted since the last release: a push that
+only removes a matching file still warrants a release.
+
 In a monorepo releasing several units with prefixed tags (`myapp-2026.7.1…`),
 scope the boundary to one unit's tags with `tag-match` — otherwise another
 unit's newer tag hides this unit's pending changes:
