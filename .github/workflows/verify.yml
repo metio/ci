@@ -26,6 +26,7 @@ jobs:
       clojure-test-shards: ${{ steps.paths.outputs.clojure-test-shards }}
       container-release: ${{ steps.paths.outputs.container-release }}
       needs-release: ${{ steps.paths.outputs.needs-release }}
+      maven-central-release: ${{ steps.paths.outputs.maven-central-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -50,6 +51,7 @@ jobs:
             echo "clojure-test-shards=$(touches '^(\.github/workflows/(clojure|verify)\.yml|test/clojure-test-shards/)')"
             echo "container-release=$(touches '^((container-release|test/container-release)/|\.github/workflows/verify\.yml$)')"
             echo "needs-release=$(touches '^((needs-release|test/needs-release)/|\.github/workflows/verify\.yml$)')"
+            echo "maven-central-release=$(touches '^(\.github/workflows/(maven-central-release|verify)\.yml|test/maven-central-release/)')"
           } >> "$GITHUB_OUTPUT"
   lint:
     runs-on: ubuntu-latest
@@ -324,6 +326,22 @@ jobs:
           packages: yq
       - name: Answer for modified and deleted files under the path patterns
         run: bash test/needs-release/paths.sh
+  maven-central-release:
+    # calver and release-notes run only on Linux x86_64, so the jobs calling
+    # them must not follow the caller's runs-on.
+    needs: [changes]
+    if: needs.changes.outputs.maven-central-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Run the Linux x86_64 jobs on ubuntu-latest
+        run: bash test/maven-central-release/runners.sh
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
@@ -331,7 +349,8 @@ jobs:
     name: Verify
     needs:
       [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
-       clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release]
+       clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
+       maven-central-release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
