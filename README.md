@@ -814,6 +814,9 @@ Each rule is a `deny`, so a violation fails the gate and blocks the merge:
 - **Release concurrency** — a release workflow using [`release-notes`](#release-notes)
   declares a top-level `concurrency` block, so two near-simultaneous runs can't
   read the same previous tag and emit overlapping notes.
+- **Releases from the default branch** — a job that runs [`needs-release`](#needs-release)
+  or `gh release create` carries `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`,
+  or needs a job that does, so a `workflow_dispatch` on another ref releases nothing.
 - **Job timeouts** — every job declares `timeout-minutes`, so a hung step can't
   hold a runner for GitHub's 360-minute default. Jobs that call a reusable
   workflow are exempt (GitHub rejects `timeout-minutes` there).

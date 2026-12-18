@@ -111,7 +111,8 @@ since the last tag touched the given `paths`. Callers must checkout with
 `policy/` holds conftest/Rego policies encoding the org conventions a YAML linter
 can't know — SHA-pinned `uses:`, no local action refs in reusable workflows, no
 untrusted context interpolated into `run:`, a top-level `permissions:` block,
-release `concurrency`, and per-job `timeout-minutes`. Each rule is a `deny`
+release `concurrency`, release jobs restricted to the default branch, and per-job
+`timeout-minutes`. Each rule is a `deny`
 (fail-the-gate) with a `*_test.rego` beside it; `conftest verify` runs those unit
 tests and `conftest test` checks the files. Every input is one parsed YAML file,
 so `lib.rego` classifies it (workflow vs composite action; the `on:` key folds to
