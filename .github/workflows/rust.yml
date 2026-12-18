@@ -61,13 +61,17 @@ jobs:
       - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
         with:
           registries: github:metio/toolchains
+      # cargo rebuilds every artifact another rustc compiled, and an exact hit
+      # skips the save, so both target/ caches are keyed on the toolchain pin
+      # as well as Cargo.lock; otherwise a toolchain bump would keep restoring
+      # the old compiler's target/ until Cargo.lock changed.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'rust-toolchain', '.breto.edn') }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-test-${{ runner.os }}-
       - run: cargo build --locked --all-targets
       - run: cargo test --locked
@@ -89,7 +93,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-lint-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'rust-toolchain', '.breto.edn') }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-lint-${{ runner.os }}-
       - run: cargo fmt --all --check
       # Warnings fail the job, as in the Go pipeline; a lint the project rejects

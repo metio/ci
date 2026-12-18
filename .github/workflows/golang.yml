@@ -95,8 +95,11 @@ jobs:
         # image is free to move, and caching a path nothing writes to would
         # report success while caching nothing.
         #
-        # All four jobs share one key, so whichever finishes first saves it and
-        # the others log a reservation warning. That is expected, not a fault.
+        # Only this job saves the key; the others restore it and never save.
+        # Go downloads a module only when a loaded package needs it, and this
+        # job loads every package with its tests, so it holds the largest set.
+        # An exact hit skips the save, so a shorter job that saved first would
+        # leave the test-only modules out until go.sum changes.
         run: echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -130,7 +133,7 @@ jobs:
           registries: github:metio/toolchains
       - id: goenv
         run: echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.goenv.outputs.modcache }}
           key: gomod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
@@ -175,7 +178,7 @@ jobs:
           registries: github:metio/toolchains
       - id: goenv
         run: echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.goenv.outputs.modcache }}
           key: gomod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
@@ -201,7 +204,7 @@ jobs:
           registries: github:metio/toolchains
       - id: goenv
         run: echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.goenv.outputs.modcache }}
           key: gomod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
