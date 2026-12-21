@@ -75,15 +75,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: gate
-        uses: metio/ci/needs-release@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+        uses: metio/ci/needs-release@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           paths: ${{ inputs.paths }}
       - id: quota
         if: steps.gate.outputs.needed == 'true'
-        uses: metio/ci/central-quota@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+        uses: metio/ci/central-quota@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
       - id: version
         if: steps.gate.outputs.needed == 'true' && steps.quota.outputs.available == 'true'
-        uses: metio/ci/calver@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+        uses: metio/ci/calver@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
 
   tag:
     # needs-release bounds the changes by the last tag and central-quota counts
@@ -119,7 +119,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           registries: github:metio/toolchains
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -185,7 +185,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: notes
-        uses: metio/ci/release-notes@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+        uses: metio/ci/release-notes@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           version: ${{ needs.gate.outputs.version }}
           previous: ${{ needs.gate.outputs.last }}
