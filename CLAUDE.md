@@ -101,7 +101,9 @@ consumers pin versions rather than trust `v1.x` to be non-breaking.
 
 `detect-repo-type` picks the shape: a Go module (`go.mod`) with no `package main`
 (excluding `vendor/`, `testdata/`) is an imported library → `library=true`;
-anything else uses the default shape. An `override` input covers the rare library
+anything else uses the default shape; a `package main` behind `//go:build ignore`
+(a go:generate helper) builds no binary and does not count. `test/detect-repo-type/classify.sh`
+tests the classification. An `override` input covers the rare library
 that also ships a binary. Feed its `library` output straight into `calver`.
 
 `needs-release` gates a scheduled release: `git describe --tags` finds the last

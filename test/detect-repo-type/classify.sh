@@ -37,7 +37,7 @@ expect() {
   local name=$1 dir=$2 want=$3 got status=0
   cases=$((cases + 1))
   : > "${work}/output"
-  (cd "$dir" && OVERRIDE= GITHUB_OUTPUT="${work}/output" \
+  (cd "$dir" && OVERRIDE='' GITHUB_OUTPUT="${work}/output" \
     bash "${work}/detect") > "${work}/log" 2>&1 || status=$?
   got=$(sed -n 's/^type=//p' "${work}/output")
   if [ "$status" -ne 0 ] || [ "$got" != "$want" ]; then
