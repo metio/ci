@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           registries: github:metio/toolchains
       # cargo rebuilds every artifact another rustc compiled, and an exact hit
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           registries: github:metio/toolchains
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: metio/ci/breto@ca68d4ecc3737498d4c1dba01bc18d92ecf5f627 # 2026.12.6061309
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
         with:
           registries: github:metio/toolchains
       # advisories, bans, licenses and sources, as deny.toml configures them
