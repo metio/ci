@@ -38,8 +38,22 @@ runs:
             # A Go module with no `package main` anywhere is an importable library;
             # a `package main` means there is a binary, i.e. an app/provider whose
             # tag is consumed, not its module path. vendor/ and testdata/ are
-            # excluded so a vendored or fixture main doesn't misclassify the repo.
-            if grep -rqE '^package main([[:space:]]|$)' --include='*.go' --exclude-dir=vendor --exclude-dir=testdata . 2>/dev/null; then
+            # excluded so a vendored or fixture main doesn't misclassify the repo,
+            # and so is a main whose build constraint before the package clause
+            # is `ignore` (a go:generate helper run with `go run gen.go`), since
+            # the default build never compiles it.
+            binary=false
+            while IFS= read -r file; do
+              if ! awk '
+                /^package[[:space:]]/ { exit 1 }
+                /^\/\/go:build[[:space:]]+ignore[[:space:]]*$/ { exit 0 }
+                /^\/\/[[:space:]]*\+build[[:space:]]+ignore[[:space:]]*$/ { exit 0 }
+              ' "$file"; then
+                binary=true
+                break
+              fi
+            done < <(grep -rlE '^package main([[:space:]]|$)' --include='*.go' --exclude-dir=vendor --exclude-dir=testdata . 2>/dev/null)
+            if [ "$binary" = true ]; then
               type="go-app"
             else
               type="go-library"
