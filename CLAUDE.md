@@ -156,6 +156,10 @@ the pinned ref — no second checkout, no ref drift.
   avoid bash 4 features (`declare -A`, `mapfile`, `${v,,}`, `[[ -v ]]`).
   `breto run ci-bash` parses every bash script with bash 3.2 in a container;
   it catches syntax only, not runtime differences such as the empty array.
+- `verify.yml`'s `changes` job diffs the pull request's or the merge group's
+  range and fails when the event gives neither, so the queue runs the probes
+  its entry's own delta touches; the `dco` dogfood job runs only on pull
+  requests. `test/verify-changes/paths.sh` tests both.
 - Validate workflow/action YAML with `actionlint` (it shells out to `shellcheck`
   for `run:` blocks). The repo has no language toolchain of its own; run linters
   from a metio Go repo's dev shell against the file until this repo has its own CI.

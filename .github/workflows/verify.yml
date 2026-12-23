@@ -38,10 +38,14 @@ jobs:
           persist-credentials: false
       - id: paths
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
+          if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+            echo "::error::no base or head SHA for a ${GITHUB_EVENT_NAME} event"
+            exit 1
+          fi
           changed=$(git diff --name-only "$BASE...$HEAD")
           touches() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
           {
@@ -112,9 +116,10 @@ jobs:
           [ "$(wc -l < "$CHECKSUMS")" = 4 ]
   dco:
     # Dogfood the dco action of this commit; Baseline runs the pinned one.
-    # Bot PRs skip.
+    # Bot pull requests and the merge queue skip, since the queue's merge
+    # commit carries no sign-off.
     needs: [changes]
-    if: needs.changes.outputs.dco == 'true' && github.event.pull_request.user.type != 'Bot'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.dco == 'true' && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
