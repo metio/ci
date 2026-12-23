@@ -30,6 +30,7 @@ jobs:
       downloads: ${{ steps.paths.outputs.downloads }}
       workflow-caches: ${{ steps.paths.outputs.workflow-caches }}
       detect-repo-type: ${{ steps.paths.outputs.detect-repo-type }}
+      verify-changes: ${{ steps.paths.outputs.verify-changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -58,6 +59,7 @@ jobs:
             echo "downloads=$(touches '^((release-notes|policy-check|test/downloads)/|\.github/workflows/verify\.yml$)')"
             echo "workflow-caches=$(touches '^(\.github/workflows/(golang|maven|rust|verify)\.yml|test/workflow-caches/)')"
             echo "detect-repo-type=$(touches '^((detect-repo-type|test/detect-repo-type)/|\.github/workflows/verify\.yml$)')"
+            echo "verify-changes=$(touches '^(\.github/workflows/verify\.yml$|test/verify-changes/)')"
           } >> "$GITHUB_OUTPUT"
   lint:
     runs-on: ubuntu-latest
@@ -347,6 +349,21 @@ jobs:
           packages: yq
       - name: Classify libraries, apps and generators
         run: bash test/detect-repo-type/classify.sh
+  verify-changes:
+    # A merge group diffs its own range, and an event without SHAs fails.
+    needs: [changes]
+    if: needs.changes.outputs.verify-changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Resolve the changed paths of each event
+        run: bash test/verify-changes/paths.sh
   maven-central-release:
     # calver and release-notes run only on Linux x86_64, so the jobs calling
     # them must not follow the caller's runs-on.
@@ -406,7 +423,7 @@ jobs:
     needs:
       [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
-       maven-central-release, workflow-caches, downloads, detect-repo-type]
+       maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
