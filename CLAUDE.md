@@ -43,6 +43,10 @@ the versioning live in one place. There is no application code here.
   (`*_test.rego`); see `## policy`.
 - `policy-check/action.yml` — composite action that runs `policy/` over a
   caller's repo, so other org repos get the same checks.
+- `.github/workflows/release.yml` cuts a release when a path in its needs-release
+  `paths` changed: a new action directory, or a directory an action reads through
+  `action_path/..`, goes into that list, and `test/release-paths/listed.sh` fails
+  otherwise.
 
 Add more languages as sibling reusable workflows (`rust.yml`, `hugo.yml`, …) and
 more pipeline steps as sibling composite actions, following the same shape.
