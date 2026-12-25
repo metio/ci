@@ -31,6 +31,7 @@ jobs:
       workflow-caches: ${{ steps.paths.outputs.workflow-caches }}
       detect-repo-type: ${{ steps.paths.outputs.detect-repo-type }}
       verify-changes: ${{ steps.paths.outputs.verify-changes }}
+      release-paths: ${{ steps.paths.outputs.release-paths }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -64,6 +65,7 @@ jobs:
             echo "workflow-caches=$(touches '^(\.github/workflows/(golang|maven|rust|verify)\.yml|test/workflow-caches/)')"
             echo "detect-repo-type=$(touches '^((detect-repo-type|test/detect-repo-type)/|\.github/workflows/verify\.yml$)')"
             echo "verify-changes=$(touches '^(\.github/workflows/verify\.yml$|test/verify-changes/)')"
+            echo "release-paths=$(touches '^(\.github/workflows/(release|verify)\.yml$|[^/]+/action\.yml$|test/release-paths/)')"
           } >> "$GITHUB_OUTPUT"
   lint:
     runs-on: ubuntu-latest
@@ -420,6 +422,21 @@ jobs:
           packages: yq
       - name: Install only archives matching the pinned digest
         run: bash test/downloads/checksum.sh
+  release-paths:
+    # Every shipped directory must be among the paths that cut a release.
+    needs: [changes]
+    if: needs.changes.outputs.release-paths == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Check that release.yml lists every shipped directory
+        run: bash test/release-paths/listed.sh
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
@@ -428,7 +445,8 @@ jobs:
     needs:
       [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
-       maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes]
+       maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes,
+       release-paths]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
