@@ -315,7 +315,8 @@ jobs:
         run: bash test/clojure-test-shards/partition.sh
   container-release:
     # The licenses check runs before the build; a value it lets through lands
-    # verbatim in the image's label list.
+    # verbatim in the image's label list. The created label is an RFC 3339
+    # date-time, which needs the T between date and time.
     needs: [changes]
     if: needs.changes.outputs.container-release == 'true'
     runs-on: ubuntu-latest
@@ -324,8 +325,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
       - name: Accept SPDX expressions and refuse label injection
         run: bash test/container-release/licenses.sh
+      - name: Write the created label as an RFC 3339 date-time
+        run: bash test/container-release/created.sh
   needs-release:
     # Pathspec patterns reach git unexpanded, so a deleted file matches them.
     needs: [changes]
