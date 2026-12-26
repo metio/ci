@@ -8,7 +8,9 @@ description: >
   Dependabot) are skipped - they can not sign off. The calling job must check the
   repo out with `fetch-depth: 0` so the whole PR range is available, and should
   guard itself with `if: github.event.pull_request.user.type != 'Bot'` so a bot
-  PR skips (a skipped job still satisfies the all-green aggregate).
+  PR skips (a skipped job still satisfies the all-green aggregate). The step
+  fails when the checkout is shallow or lacks either end of the range, or when
+  no base or head is given.
 
 inputs:
   base:
@@ -32,17 +34,43 @@ runs:
         BASE: ${{ inputs.base != '' && inputs.base || github.event.pull_request.base.sha }}
         HEAD: ${{ inputs.head != '' && inputs.head || github.event.pull_request.head.sha }}
       run: |
+        set -euo pipefail
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+          echo "::error::the range needs a base and a head commit: run on a pull_request event or pass the base and head inputs"
+          exit 1
+        fi
+        # A shallow clone can hold both ends and still lack commits between them.
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          echo "::error::the checkout is shallow, so the range may be cut short: check the repository out with fetch-depth: 0"
+          exit 1
+        fi
+        for end in "$BASE" "$HEAD"; do
+          if ! git rev-parse --quiet --verify "${end}^{commit}" > /dev/null; then
+            echo "::error::commit ${end} is not in the checkout: check the repository out with fetch-depth: 0"
+            exit 1
+          fi
+        done
+        # An assignment of its own, since errexit ignores a failing substitution
+        # in the word list of a for loop.
+        commits=$(git rev-list "${BASE}..${HEAD}")
+        if [ -z "$commits" ]; then
+          echo "::notice::no commit between ${BASE:0:8} and ${HEAD:0:8} to check"
+          exit 0
+        fi
         status=0
-        for sha in $(git rev-list "$BASE..$HEAD"); do
+        for sha in $commits; do
           name=$(git show -s --format='%an' "$sha")
           case "$name" in
             *'[bot]'*) echo "skip bot commit ${sha:0:8} ($name)"; continue ;;
           esac
-          if git show -s --format='%B' "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>$'; then
+          # Captured rather than piped: grep -q exits on the first match, and
+          # pipefail would report the SIGPIPE of git as a missing sign-off.
+          message=$(git show -s --format='%B' "$sha")
+          if grep -qiE '^Signed-off-by: .+ <.+@.+>$' <<< "$message"; then
             echo "ok   ${sha:0:8}"
           else
             echo "::error::commit ${sha:0:8} by '$name' is missing a Signed-off-by line (use git commit --signoff)"
             status=1
           fi
         done
-        exit $status
+        exit "$status"
