@@ -24,6 +24,7 @@ runs:
   using: composite
   steps:
     - name: Verify Signed-off-by on every commit
+      id: check
       shell: bash
       # The SHAs go through env, never inlined into the script, so an untrusted
       # ref can not break out of the string (the run_injection policy).

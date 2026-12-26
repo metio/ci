@@ -29,6 +29,9 @@ the versioning live in one place. There is no application code here.
   `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it, and
   `test/clojure-deps/mirror.sh` checks that the real resolver asks only the
   mirror after the switch.
+- `dco/action.yml` — the Signed-off-by gate over a commit range. Its `check` step
+  fails on an empty base or head, a shallow checkout or a range end the checkout
+  lacks; `test/dco/range.sh` extracts the step with yq and tests it.
 - `needs-release/action.yml` — decide whether a release is warranted.
 - `detect-repo-type/action.yml` — classify a repo to drive the above.
 - `release-notes/`, `container-release/`, `cosign-sign-blob/` — release-pipeline
