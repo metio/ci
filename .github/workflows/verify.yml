@@ -23,6 +23,7 @@ jobs:
       breto: ${{ steps.paths.outputs.breto }}
       babashka-executable: ${{ steps.paths.outputs.babashka-executable }}
       clojure-deps: ${{ steps.paths.outputs.clojure-deps }}
+      clojure-lock: ${{ steps.paths.outputs.clojure-lock }}
       clojure-test-shards: ${{ steps.paths.outputs.clojure-test-shards }}
       container-release: ${{ steps.paths.outputs.container-release }}
       needs-release: ${{ steps.paths.outputs.needs-release }}
@@ -59,6 +60,7 @@ jobs:
             echo "breto=$(touches '^(breto/|\.github/workflows/verify\.yml$)')"
             echo "babashka-executable=$(touches '^(babashka-executable/|\.github/workflows/verify\.yml$)')"
             echo "clojure-deps=$(touches '^((clojure-deps|test/clojure-deps)/|\.github/workflows/verify\.yml$)')"
+            echo "clojure-lock=$(touches '^((clojure-lock|clojure-deps|test/clojure-lock)/|\.github/workflows/(clojure|verify)\.yml$)')"
             echo "clojure-test-shards=$(touches '^(\.github/workflows/(clojure|verify)\.yml|test/clojure-test-shards/)')"
             echo "container-release=$(touches '^((container-release|test/container-release)/|\.github/workflows/verify\.yml$)')"
             echo "needs-release=$(touches '^((needs-release|test/needs-release)/|\.github/workflows/verify\.yml$)')"
@@ -177,6 +179,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./policy-check # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          fail-on-warn: "true"
   breto:
     needs: [changes]
     if: needs.changes.outputs.breto == 'true'
@@ -334,6 +338,88 @@ jobs:
           fi
           clojure -Spath -Sforce > /dev/null
           bb -e "(require 'clojure.data.csv)"
+  clojure-lock:
+    # The release path of a consumer: no cache, the tools and dependencies
+    # checked by clojure-deps, and the gate before signing.
+    needs: [changes]
+    if: needs.changes.outputs.clojure-lock == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+          cache: "false"
+      - name: Check the lock job of clojure.yml
+        run: bash test/clojure-lock/workflow.sh
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          project: clojure-deps/testdata
+          registries: github:metio/toolchains
+          cache: "false"
+      - name: Find every changed, added and forged file in scratch stores
+        run: bash test/clojure-lock/lock.sh
+      - uses: ./clojure-deps # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+          cache: "false"
+          lock: deps-lock.edn
+      - uses: ./clojure-lock # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+      # A dependency generate took from the filled stores of the runner would
+      # be missing from its lock.
+      - name: Generate the same lock beside warm stores
+        working-directory: clojure-deps/testdata
+        run: |
+          set -euo pipefail
+          clojure -P
+          bb prepare
+          lock="${RUNNER_TEMP}/deps-lock.edn"
+          grep '^;;' deps-lock.edn > "$lock"
+          echo >> "$lock"
+          echo '{:version 1 :prepare ["clojure -P" "bb prepare"] :tools {} :mvn {} :git {}}' >> "$lock"
+          bb --config ../../clojure-lock/bb.edn ../../clojure-lock/lock.clj generate --prune --lock "$lock"
+          diff deps-lock.edn "$lock"
+  clojure-lock-tamper:
+    # One byte more in one jar stops the gate.
+    needs: [changes]
+    if: needs.changes.outputs.clojure-lock == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          project: clojure-deps/testdata
+          registries: github:metio/toolchains
+          cache: "false"
+      - uses: ./clojure-deps # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+          cache: "false"
+          lock: deps-lock.edn
+      - name: Append a byte to a jar
+        run: |
+          jar="${HOME}/.m2/repository/org/clojure/data.csv/1.1.1/data.csv-1.1.1.jar"
+          [ -f "$jar" ]
+          printf x >> "$jar"
+      - id: tampered
+        continue-on-error: true
+        uses: ./clojure-lock # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          working-directory: clojure-deps/testdata
+      - name: Require the changed jar to be found
+        env:
+          OUTCOME: ${{ steps.tampered.outcome }}
+        run: '[ "$OUTCOME" = failure ] || { echo "::error::the changed jar went unreported"; exit 1; }'
   clojure-test-shards:
     needs: [changes]
     if: needs.changes.outputs.clojure-test-shards == 'true'
@@ -522,7 +608,8 @@ jobs:
     needs:
       [changes, ci-full, ci-full-probe, toolchains, dco, dco-range, policy, breto,
        babashka-executable, leaks-probe, harper-probe,
-       clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
+       clojure-deps, clojure-deps-hit, clojure-lock, clojure-lock-tamper, clojure-test-shards,
+       container-release, needs-release,
        maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes,
        release-paths, release-manifest]
     if: always()

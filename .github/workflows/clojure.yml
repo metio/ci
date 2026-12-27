@@ -69,6 +69,13 @@ on:
           test runner.
         type: string
         default: --focus
+      lock:
+        description: >
+          The dependency lock written by clojure-lock (see README). When the
+          file exists, the lock job resolves its :prepare commands without any
+          cache and fails on a dependency the lock does not list.
+        type: string
+        default: deps-lock.edn
       warm-only:
         description: >
           Run only the dependencies job, which saves the dependency cache.
@@ -150,6 +157,64 @@ jobs:
             ~/.gitlibs
             ~/.deps.clj
           key: ${{ steps.restore.outputs.cache-primary-key }}
+
+  # A release resolves without a cache and fails on a dependency missing from
+  # the lock. This job does the same on every pull request, so a dependency
+  # bump without its lock update fails here and not in the release. The checker
+  # comes from the commit this workflow runs at, never from a cache.
+  lock:
+    name: lock
+    if: ${{ !inputs.warm-only }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: lock
+        name: Look for the lock
+        env:
+          LOCK: ${{ inputs.lock }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ ! -f "$LOCK" ]; then
+            echo "::notice::no ${LOCK}, so the dependencies are not checked against a lock"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # An empty ref would check out the default branch instead.
+          if ! printf '%s\n' "$SHA" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::job.workflow_sha is '${SHA}', not the commit of this workflow"
+            exit 1
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+      - if: steps.lock.outputs.present == 'true'
+        uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
+        with:
+          registries: github:metio/toolchains
+          cache: "false"
+      - if: steps.lock.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .metio-ci
+          persist-credentials: false
+      - if: steps.lock.outputs.present == 'true'
+        name: Resolve without a cache and check the result against the lock
+        env:
+          LOCK: ${{ inputs.lock }}
+          MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+          MIRROR_CONFIG: ${{ runner.temp }}/clojure-mirror
+        run: |
+          set -euo pipefail
+          lock() { bb --config .metio-ci/clojure-lock/bb.edn .metio-ci/clojure-lock/lock.clj "$1" --lock "$LOCK"; }
+          PREPARE=$(lock prepare)
+          export PREPARE
+          lock tools
+          bash .metio-ci/clojure-deps/resolve.sh
+          lock verify
 
   # With test-shards above 1, test-plan splits the test namespaces into that
   # many shards, test-shard runs each in a job of its own, and the test job
