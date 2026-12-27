@@ -24,11 +24,11 @@ is_containerfile if {
 # the one whose filesystem becomes the image.
 final_stage := max({entry.Stage | some entry in input; entry.Cmd == "from"})
 
-final_stage_users contains value if {
-	some entry in input
-	entry.Cmd == "user"
-	entry.Stage == final_stage
-	value := lower(entry.Value[0])
+# The image runs as the last USER of that stage; an earlier one governs only the
+# instructions up to the next. The parser keeps the order of the file, so the
+# highest index is the last.
+final_stage_user := lower(input[i].Value[0]) if {
+	i := max({j | some j, entry in input; entry.Cmd == "user"; entry.Stage == final_stage})
 }
 
 # `root`, `0`, and either of those as the user half of `user:group`.
@@ -54,14 +54,13 @@ root_allowed if {
 deny contains msg if {
 	is_containerfile
 	not root_allowed
-	count(final_stage_users) == 0
+	not final_stage_user
 	msg := "the final build stage declares no USER, so the image runs as whatever its base image defaults to — add a USER with a non-root uid, or LABEL wtf.metio.ci.root-allowed=\"REASON\""
 }
 
 deny contains msg if {
 	is_containerfile
 	not root_allowed
-	some value in final_stage_users
-	is_root_user(value)
-	msg := sprintf("the final build stage runs as %q; run as a non-root uid instead", [value])
+	is_root_user(final_stage_user)
+	msg := sprintf("the final build stage runs as %q; run as a non-root uid instead", [final_stage_user])
 }

@@ -20,9 +20,17 @@ workflow_triggers := t if t := input[true]
 
 workflow_triggers := t if t := input.on
 
+# The names of the events that start the workflow. GitHub accepts `on:` as a map
+# of events to their settings, a list of events or a single event.
+trigger_names := {name | some name, _ in workflow_triggers} if is_object(workflow_triggers)
+
+trigger_names := {name | some name in workflow_triggers} if is_array(workflow_triggers)
+
+trigger_names := {workflow_triggers} if is_string(workflow_triggers)
+
 is_workflow if input.jobs
 
-is_reusable_workflow if workflow_triggers.workflow_call
+is_reusable_workflow if "workflow_call" in trigger_names
 
 is_local_ref(u) if startswith(u, "./")
 

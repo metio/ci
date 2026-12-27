@@ -806,9 +806,9 @@ Each rule is a `deny`, so a violation fails the gate and blocks the merge:
   workflow resolves against the *caller's* checkout, where the sibling is absent;
   reusable workflows must use the absolute `metio/ci/<name>@<sha>` form.
 - **No untrusted run interpolation** — attacker-influenced contexts
-  (`github.event.*`, `github.head_ref`, `github.base_ref`) are never expanded
-  straight into a `run:` shell; route them through `env:` and reference the
-  variable.
+  (`github.event` and its fields `github.event.*`, `github.head_ref`,
+  `github.base_ref`) are never expanded straight into a `run:` shell; route them
+  through `env:` and reference the variable.
 - **Workflow permissions** — every workflow declares a top-level `permissions:`
   block instead of inheriting the broad default token scope.
 - **Release concurrency** — a release workflow using [`release-notes`](#release-notes)
@@ -820,9 +820,9 @@ Each rule is a `deny`, so a violation fails the gate and blocks the merge:
 - **Job timeouts** — every job declares `timeout-minutes`, so a hung step can't
   hold a runner for GitHub's 360-minute default. Jobs that call a reusable
   workflow are exempt (GitHub rejects `timeout-minutes` there).
-- **Non-root containers** — the final stage of every `Containerfile` and
-  `Dockerfile` declares a `USER` that is neither `root` nor uid `0`; without
-  one, the image runs as whatever its base image defaults to. An image that
+- **Non-root containers** — the last `USER` in the final stage of every
+  `Containerfile` and `Dockerfile` is neither `root` nor uid `0`; without a
+  `USER`, the image runs as whatever its base image defaults to. An image that
   ships only data, or has to run as root, such as a development shell, states
   why in a label of its final stage instead:
   `LABEL wtf.metio.ci.root-allowed="data image, runs nothing"`. The reason
