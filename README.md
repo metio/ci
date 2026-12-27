@@ -14,6 +14,7 @@ language or build tool, so every project gets the same gates from one place.
 |---|---|
 | [`baseline.yml`](.github/workflows/baseline.yml) | Every repository — secret scanning with [`leaks`](#leaks), the [DCO](#developer-certificate-of-origin) gate, REUSE compliance, the prose lint of [`harper`](#harper) and the [convention policies](#convention-policies) |
 | [`lint.yml`](.github/workflows/lint.yml) | Every project — `breto run ci-lint` (typos, yamllint, actionlint, zizmor, markdownlint) from the caller's `@lint` group |
+| [`ci-full.yml`](.github/workflows/ci-full.yml) | Every project that defines the two gates — `breto run ci-full`, the checks CI runs on top of the `ci-local` checks of a push |
 | [`golang.yml`](.github/workflows/golang.yml) | Go projects — build, race tests, vet, staticcheck, gosec, gofumpt, govulncheck, and (auto-detected) arch-go and envtest |
 | [`clojure.yml`](.github/workflows/clojure.yml) | Clojure projects — test, clj-kondo, eastwood + splint, cljfmt, and clj-watson vulnerabilities, all through `deps.edn` aliases, with the dependencies resolved once per run into a cache that `warm-only: true` saves on `main` |
 | [`rust.yml`](.github/workflows/rust.yml) | Rust projects — build and test with the locked dependencies, rustfmt, clippy with warnings as errors, and (with a `deny.toml`) cargo-deny |
@@ -75,6 +76,28 @@ jobs:
 
 The Verify aggregate lists the `lint` job like any other. The sole input,
 `runs-on`, exists for the rare runner override.
+
+### CI full
+
+A repository splits its checks into two breto commands in its `.breto.edn`.
+`ci-local` holds what runs before a push: formatting, lint, compile and type
+checks and the fast tests, within a few minutes. `ci-full` depends on
+`ci-local` and adds what takes long: integration and end-to-end suites,
+native-image builds, fuzz and property tests. The job runs `breto run ci-full`
+with the caller's toolchain, so CI runs what the command runs locally.
+
+```yaml
+jobs:
+  ci-full:
+    name: CI full         # the check reads "CI full / ci-full"
+    uses: metio/ci/.github/workflows/ci-full.yml@<sha>
+```
+
+Move a check from `ci-local` to `ci-full` when it pushes `ci-local` past its
+few minutes, and run `ci-full` locally only for a change to such a check or to
+look into a failure of this job. `timeout-minutes` (30) bounds the job, and
+`command: ci-local` runs only the checks of a push. A suite too long for one
+job stays in its language pipeline, which cuts it into shards.
 
 ### Golang
 

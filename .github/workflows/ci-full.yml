@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: CI full
+
+# Reusable job for a repository that follows the two-gate convention: its
+# .breto.edn defines ci-local, the checks run before a push, and ci-full,
+# the checks CI runs, which depends on ci-local. The job installs the
+# calling repo's toolchain from its .breto.edn and runs `breto run ci-full`,
+# so CI runs what a local `breto run ci-full` runs.
+#
+#   jobs:
+#     ci-full:
+#       name: CI full       # so the check reads "CI full / ci-full"
+#       uses: metio/ci/.github/workflows/ci-full.yml@<sha>
+#
+# A suite too long for one job stays in the language pipeline, which cuts it
+# into shards; ci-full then holds what that pipeline does not run.
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner label for the job.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Time limit of the job.
+        type: number
+        default: 30
+      command:
+        description: The breto command to run. ci-local runs only the checks of a push.
+        type: string
+        default: ci-full
+
+permissions:
+  contents: read
+
+jobs:
+  ci-full:
+    name: ${{ inputs.command }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
+        with:
+          registries: github:metio/toolchains
+      - name: Refuse a command name that is none
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          case "$COMMAND" in
+            ci-full | ci-local) ;;
+            *)
+              echo "::error::command must be ci-full or ci-local, not ${COMMAND}"
+              exit 1
+              ;;
+          esac
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMAND: ${{ inputs.command }}
+        run: breto run "$COMMAND"
