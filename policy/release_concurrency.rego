@@ -27,7 +27,4 @@ uses_release_notes if {
 	endswith(uses_path(entry.uses), "release-notes")
 }
 
-called_only if {
-	is_reusable_workflow
-	count(workflow_triggers) == 1
-}
+called_only if trigger_names == {"workflow_call"}
