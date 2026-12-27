@@ -1,0 +1,6 @@
+;; SPDX-FileCopyrightText: The ci Authors
+;; SPDX-License-Identifier: 0BSD
+
+;; lock.clj runs with this file as its --config, so the bb.edn of the
+;; project it checks adds nothing to its classpath.
+{}

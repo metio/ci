@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: clojure-lock
+description: >
+  Fail unless every jar in the Maven repository, every tools.gitlibs checkout
+  and every deps.clj tools file on the runner matches the committed lock. A
+  release job runs it after its last build step and before anything signs or
+  publishes, so what a build step downloaded is checked too. Needs bb on PATH.
+
+inputs:
+  lock:
+    description: The lock file, relative to working-directory.
+    default: deps-lock.edn
+  working-directory:
+    description: The directory of the project, relative to the workspace.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: Check the dependencies against the lock
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LOCK: ${{ inputs.lock }}
+      run: bb --config "${GITHUB_ACTION_PATH}/bb.edn" "${GITHUB_ACTION_PATH}/lock.clj" verify --lock "$LOCK"

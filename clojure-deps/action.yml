@@ -15,8 +15,9 @@ inputs:
       line, such as `clojure -P -M:test`, `clojure -P -T:build` or
       `bb prepare`. They run in working-directory with clojure or bb on PATH,
       so a breto step goes first. Each runs until it succeeds or attempts
-      runs have failed.
-    required: true
+      runs have failed. Required unless lock is set, whose :prepare commands
+      are the default then.
+    default: ""
   working-directory:
     description: The directory the prepare commands run in, relative to the workspace.
     default: .
@@ -36,6 +37,18 @@ inputs:
       The repository that serves central after the first failed run, for
       this step and the later steps of the job. Empty keeps central.
     default: https://maven-central.storage-download.googleapis.com/maven2/
+  cache:
+    description: >
+      Whether to restore and save the cache. A release job sets "false", so
+      nothing another workflow saved reaches what it builds.
+    default: "true"
+  lock:
+    description: >
+      A lock file written by clojure-lock, relative to working-directory. The
+      step then fails unless every jar, git checkout and deps.clj tools file
+      matches it. Needs cache "false", since a restored cache holds the
+      dependencies of other jobs, which the lock does not list.
+    default: ""
   save:
     description: Whether to save the cache when its key was not found.
     default: "true"
@@ -60,10 +73,49 @@ outputs:
 runs:
   using: composite
   steps:
+    - id: commands
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PREPARE: ${{ inputs.prepare }}
+        CACHE: ${{ inputs.cache }}
+        LOCK: ${{ inputs.lock }}
+      run: |
+        set -euo pipefail
+        case "$CACHE" in
+          true | false) ;;
+          *) echo "::error::cache must be true or false, not '${CACHE}'"; exit 1 ;;
+        esac
+        if [ -n "$LOCK" ] && [ "$CACHE" != false ]; then
+          echo "::error::lock needs cache: \"false\", since a restored cache holds dependencies the lock does not list"
+          exit 1
+        fi
+        if [ -n "$LOCK" ] && [ -z "$PREPARE" ]; then
+          PREPARE=$(bb --config "${GITHUB_ACTION_PATH}/../clojure-lock/bb.edn" "${GITHUB_ACTION_PATH}/../clojure-lock/lock.clj" prepare --lock "$LOCK")
+        fi
+        if [ -z "$PREPARE" ]; then
+          echo "::error::prepare names no command"
+          exit 1
+        fi
+        delimiter="prepare-${RANDOM}${RANDOM}${RANDOM}"
+        {
+          echo "prepare<<${delimiter}"
+          printf '%s\n' "$PREPARE"
+          echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
+    # The tools are checked before any command can start them.
+    - if: inputs.lock != ''
+      name: Download the deps.clj tools and check them against the lock
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LOCK: ${{ inputs.lock }}
+      run: bb --config "${GITHUB_ACTION_PATH}/../clojure-lock/bb.edn" "${GITHUB_ACTION_PATH}/../clojure-lock/lock.clj" tools --lock "$LOCK"
     # The key names the commands, because two jobs preparing different
     # aliases from the same deps.edn need different caches; one that finds
     # the other's cache complete would skip its own downloads.
     - id: digest
+      if: inputs.cache == 'true'
       shell: bash
       env:
         PREPARE: ${{ inputs.prepare }}
@@ -74,6 +126,7 @@ runs:
         digest=$(printf '%s\n%s' "$WORKING_DIRECTORY" "$PREPARE" | sum | cut -c1-16)
         echo "digest=${digest}" >> "$GITHUB_OUTPUT"
     - id: restore
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
@@ -89,14 +142,21 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        PREPARE: ${{ inputs.prepare }}
+        PREPARE: ${{ steps.commands.outputs.prepare }}
         ATTEMPTS: ${{ inputs.attempts }}
         DELAY: ${{ inputs.delay }}
         MAX_WAIT: ${{ inputs.max-wait }}
         MIRROR: ${{ inputs.mirror }}
         MIRROR_CONFIG: ${{ runner.temp }}/clojure-mirror
       run: bash "${GITHUB_ACTION_PATH}/resolve.sh"
-    - if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+    - if: inputs.lock != ''
+      name: Check the dependencies against the lock
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LOCK: ${{ inputs.lock }}
+      run: bb --config "${GITHUB_ACTION_PATH}/../clojure-lock/bb.edn" "${GITHUB_ACTION_PATH}/../clojure-lock/lock.clj" verify --lock "$LOCK"
+    - if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
