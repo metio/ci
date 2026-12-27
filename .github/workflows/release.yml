@@ -15,6 +15,9 @@ on:
 permissions:
   contents: write # create the tag and the release
 
+# Nothing another workflow cached reaches a release.
+cache-mode: none
+
 # Serialize runs: needs-release reads the previous tag before this run creates its
 # own, so two quick pushes would otherwise read the same bound and emit
 # overlapping notes. Queue (never cancel) so the earlier run tags first.
@@ -39,7 +42,7 @@ jobs:
           # Every path a release ships: .github/workflows, each action directory
           # and each directory an action reads beside itself. Checked by
           # test/release-paths/listed.sh.
-          paths: .github/workflows babashka-executable breto clojure-deps calver needs-release detect-repo-type container-release cosign-sign-blob release-notes central-quota dco leaks harper policy policy-check release-manifest
+          paths: .github/workflows babashka-executable breto clojure-deps clojure-lock calver needs-release detect-repo-type container-release cosign-sign-blob release-notes central-quota dco leaks harper policy policy-check release-manifest
       - id: version
         if: steps.gate.outputs.needed == 'true'
         uses: ./calver # zizmor: ignore[self-repository] dogfoods the action of this commit

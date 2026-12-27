@@ -15,6 +15,12 @@ inputs:
       action.yml/action.yaml in the repo.
     required: false
     default: ""
+  fail-on-warn:
+    description: >
+      Whether a warning fails the check. Warnings name conventions a repository
+      may still be adopting, such as release jobs without cache-mode none.
+    required: false
+    default: "false"
   conftest-version:
     description: conftest release to install.
     required: false
@@ -64,9 +70,12 @@ runs:
         # always match the ref the action was pinned to.
         POLICY_DIR: ${{ github.action_path }}/../policy
         PATHS: ${{ inputs.paths }}
+        FAIL_ON_WARN: ${{ inputs.fail-on-warn }}
       run: |
         set -euo pipefail
         policy_dir="$(realpath "$POLICY_DIR")"
+        options=(--policy "$policy_dir")
+        [ "$FAIL_ON_WARN" != true ] || options+=(--fail-on-warn)
         # The policies' own unit tests run first, so a broken rule fails loudly
         # instead of silently passing the file checks.
         conftest verify --policy "$policy_dir"
@@ -83,7 +92,7 @@ runs:
           echo "::warning::policy-check found no workflows or actions to check"
           exit 0
         fi
-        conftest test --policy "$policy_dir" "${targets[@]}"
+        conftest test "${options[@]}" "${targets[@]}"
         # Containerfiles need the dockerfile parser and have no extension for
         # conftest to infer it from, so they are a second run rather than more
         # targets. Absent is fine — most repos ship no image.
@@ -92,5 +101,5 @@ runs:
           containerfiles+=("$f")
         done < <(find . -path ./.git -prune -o \( -name Containerfile -o -name Dockerfile \) -print)
         if [ "${#containerfiles[@]}" -gt 0 ]; then
-          conftest test --parser dockerfile --policy "$policy_dir" "${containerfiles[@]}"
+          conftest test --parser dockerfile "${options[@]}" "${containerfiles[@]}"
         fi
