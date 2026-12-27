@@ -859,7 +859,9 @@ each contribution records agreement to the [DCO](https://developercertificate.or
 The [`dco`](dco) composite action enforces it over the pull request range, and
 the [Baseline](#baseline) workflow runs it in every repository, so the required
 `Baseline` check fails a pull request with an unsigned commit. Bots (Renovate,
-Dependabot) can not sign off, so their pull requests skip it.
+Dependabot) can not sign off, so their pull requests skip it. The gate fails,
+rather than passing with nothing checked, when the checkout is shallow or lacks
+the range, so a job calling the action checks out with `fetch-depth: 0`.
 
 ## Versioning
 

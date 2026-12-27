@@ -51,7 +51,7 @@ jobs:
           touches() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
           {
             echo "policy=$(touches '^((policy|policy-check)/|\.github/workflows/verify\.yml$)')"
-            echo "dco=$(touches '^(dco/|\.github/workflows/verify\.yml$)')"
+            echo "dco=$(touches '^((dco|test/dco)/|\.github/workflows/verify\.yml$)')"
             echo "leaks=$(touches '^((leaks|breto)/|\.github/workflows/verify\.yml$)')"
             echo "harper=$(touches '^((harper|breto)/|\.github/workflows/verify\.yml$)')"
             echo "breto=$(touches '^(breto/|\.github/workflows/verify\.yml$)')"
@@ -130,6 +130,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./dco # zizmor: ignore[self-repository] dogfoods the action of this commit
+  dco-range:
+    # A range the dco action cannot walk in full fails it.
+    needs: [changes]
+    if: needs.changes.outputs.dco == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Check signed, unsigned, missing and cut-short ranges
+        run: bash test/dco/range.sh
   policy:
     needs: [changes]
     if: needs.changes.outputs.policy == 'true'
@@ -449,7 +464,7 @@ jobs:
     # consumers via golang.yml.
     name: Verify
     needs:
-      [changes, lint, dco, policy, breto, babashka-executable, leaks-probe, harper-probe,
+      [changes, lint, dco, dco-range, policy, breto, babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
        maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes,
        release-paths]
