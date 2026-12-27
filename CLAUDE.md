@@ -32,6 +32,14 @@ the versioning live in one place. There is no application code here.
   `resolve.sh` holds the retry, `test/clojure-deps/retry.sh` tests it, and
   `test/clojure-deps/mirror.sh` checks that the real resolver asks only the
   mirror after the switch.
+- `clojure-lock/` — the dependency lock check: `lock.clj` compares the Maven
+  repository, the tools.gitlibs checkouts and the deps.clj tools with a committed
+  `deps-lock.edn`, and generates that file from empty stores. `action.yml`,
+  `clojure-deps` (with `lock`) and the `lock` job of `clojure.yml` run it, always
+  with its own `bb.edn` as `--config`. `test/clojure-lock/lock.sh` tests it
+  offline and `workflow.sh` tests the job. After changing a dependency of
+  `clojure-deps/testdata`, regenerate its lock there:
+  `bb --config ../../clojure-lock/bb.edn ../../clojure-lock/lock.clj generate --prune`.
 - `dco/action.yml` — the Signed-off-by gate over a commit range. Its `check` step
   fails on an empty base or head, a shallow checkout or a range end the checkout
   lacks; `test/dco/range.sh` extracts the step with yq and tests it.
@@ -130,9 +138,10 @@ since the last tag touched the given `paths`. Callers must checkout with
 `policy/` holds conftest/Rego policies encoding the org conventions a YAML linter
 can't know — SHA-pinned `uses:`, no local action refs in reusable workflows, no
 untrusted context interpolated into `run:`, a top-level `permissions:` block,
-release `concurrency`, release jobs restricted to the default branch, and per-job
-`timeout-minutes`. Each rule is a `deny`
-(fail-the-gate) with a `*_test.rego` beside it; `conftest verify` runs those unit
+release `concurrency`, release jobs restricted to the default branch, per-job
+`timeout-minutes`, and no caches in release jobs. Each rule is a `deny`
+(fail-the-gate), or a `warn` where other repos still have to adopt it (this repo
+runs with `fail-on-warn`), with a `*_test.rego` beside it; `conftest verify` runs those unit
 tests and `conftest test` checks the files. Every input is one parsed YAML file,
 so `lib.rego` classifies it (workflow vs composite action; the `on:` key folds to
 the boolean `true` under the conftest YAML loader) and exposes its `uses:`/`run:`
