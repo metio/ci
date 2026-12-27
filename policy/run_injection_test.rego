@@ -13,7 +13,7 @@ test_flags_event_context_in_run if {
 	}
 	msgs := deny with input as bad
 	some msg in msgs
-	contains(msg, "github.event.")
+	contains(msg, "github.event…")
 }
 
 test_flags_head_ref_in_run if {
@@ -49,6 +49,65 @@ test_allows_untrusted_context_routed_through_env if {
 			"env": {"TITLE": "${{ github.event.issue.title }}"},
 			"run": "echo \"$TITLE\"",
 		}]}},
+	}
+	msgs := deny with input as doc
+	every msg in msgs {
+		not contains(msg, "directly into the shell")
+	}
+}
+
+# A format placeholder closes a brace of its own ahead of the context.
+test_flags_event_context_after_a_closing_brace if {
+	bad := {
+		"on": {"pull_request_target": {}},
+		"permissions": {"contents": "read"},
+		"jobs": {"build": {"steps": [{"run": "echo \"${{ format('{0}', github.event.pull_request.title) }}\""}]}},
+	}
+	msgs := deny with input as bad
+	some msg in msgs
+	contains(msg, "github.event…")
+}
+
+test_flags_whole_event_object if {
+	bad := {
+		"on": {"issues": {}},
+		"permissions": {"contents": "read"},
+		"jobs": {"build": {"steps": [{"run": "echo '${{ toJSON(github.event) }}'"}]}},
+	}
+	msgs := deny with input as bad
+	some msg in msgs
+	contains(msg, "github.event…")
+}
+
+test_flags_event_context_in_a_multi_line_expression if {
+	bad := {
+		"on": {"issues": {}},
+		"permissions": {"contents": "read"},
+		"jobs": {"build": {"steps": [{"run": "echo ${{\n  github.event.issue.title\n}}"}]}},
+	}
+	msgs := deny with input as bad
+	some msg in msgs
+	contains(msg, "github.event…")
+}
+
+# github.event_name is a fixed set of names GitHub chooses, not event data.
+test_allows_event_name_in_run if {
+	doc := {
+		"on": {"issues": {}},
+		"permissions": {"contents": "read"},
+		"jobs": {"build": {"steps": [{"run": "echo ${{ github.event_name }}"}]}},
+	}
+	msgs := deny with input as doc
+	every msg in msgs {
+		not contains(msg, "directly into the shell")
+	}
+}
+
+test_allows_event_context_in_script_text_after_an_expression if {
+	doc := {
+		"on": {"issues": {}},
+		"permissions": {"contents": "read"},
+		"jobs": {"build": {"steps": [{"run": "echo ${{ matrix.os }}\n# reads github.event.issue.title from $TITLE"}]}},
 	}
 	msgs := deny with input as doc
 	every msg in msgs {

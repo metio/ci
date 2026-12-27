@@ -127,3 +127,37 @@ test_a_label_value_named_like_the_key_allows_nothing if {
 	some msg in msgs
 	contains(msg, "declares no USER")
 }
+
+# Switching to root to install packages and back is the usual shape of a
+# single-stage image; what the image runs as is the last USER.
+test_allows_a_final_stage_that_ends_on_a_non_root_user if {
+	ok := [
+		instruction("from", 0, ["docker.io/library/debian:13"]),
+		instruction("user", 0, ["root"]),
+		instruction("run", 0, ["apt-get install -y ca-certificates"]),
+		instruction("user", 0, ["65532:65532"]),
+		instruction("entrypoint", 0, ["/app"]),
+	]
+	count(deny) == 0 with input as ok
+}
+
+test_flags_a_final_stage_that_ends_on_root if {
+	bad := [
+		instruction("from", 0, ["docker.io/library/debian:13"]),
+		instruction("user", 0, ["65532"]),
+		instruction("user", 0, ["root"]),
+	]
+	msgs := deny with input as bad
+	some msg in msgs
+	contains(msg, "runs as \"root\"")
+}
+
+test_a_root_user_of_a_build_stage_does_not_count if {
+	ok := [
+		instruction("from", 0, ["docker.io/library/debian:13", "AS", "build"]),
+		instruction("user", 0, ["root"]),
+		instruction("from", 1, ["docker.io/library/debian:13"]),
+		instruction("user", 1, ["65532"]),
+	]
+	count(deny) == 0 with input as ok
+}
