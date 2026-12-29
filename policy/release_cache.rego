@@ -20,7 +20,7 @@ warn contains msg if {
 	some job_id in graph.reachable(needs_graph, {release_id})
 	input.jobs[job_id]
 	not uncached(job_id)
-	msg := sprintf("job %q is part of a release but may use caches other workflows wrote; add `cache-mode: none` to %s", [job_id, cache_mode_place(job_id)])
+	msg := sprintf("job %q is part of a release but may use caches other workflows wrote; add `cache-mode: none` to it or to the top level of the workflow", [job_id])
 }
 
 deny contains msg if {
@@ -33,17 +33,12 @@ deny contains msg if {
 }
 
 # A job-level key wins over the workflow's. On a job that calls a reusable
-# workflow only the workflow's key counts.
+# workflow it limits the called workflow too.
 uncached(job_id) if effective_cache_mode(job_id) == "none"
 
 effective_cache_mode(job_id) := input.jobs[job_id]["cache-mode"] if {
-	not input.jobs[job_id].uses
 	input.jobs[job_id]["cache-mode"]
 } else := input["cache-mode"]
-
-cache_mode_place(job_id) := "the top level of the workflow, since the job calls a reusable workflow" if {
-	input.jobs[job_id].uses
-} else := "it or to the top level of the workflow"
 
 # These have no switch, or run breto with its cache on.
 always_cached := {

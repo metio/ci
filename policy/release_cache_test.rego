@@ -54,13 +54,27 @@ test_job_key_covers_only_its_job if {
 	warned == {"build"} with input as doc
 }
 
-test_calling_job_needs_the_top_level_key if {
-	jobs := {
-		"call": {"cache-mode": "none", "uses": "metio/ci/.github/workflows/clojure.yml@abc"},
-		"release": {"needs": ["call"], "cache-mode": "none", "steps": [release_step]},
-	}
-	warned == {"call"} with input as {"on": {"push": {}}, "jobs": jobs}
-	warned == set() with input as {"on": {"push": {}}, "cache-mode": "none", "jobs": jobs}
+# A release whose needed job calls a reusable workflow, with the given keys on
+# that job and at the top level.
+calling_release(job_key, top_key) := object.union(
+	{
+		"on": {"push": {}},
+		"jobs": {
+			"call": object.union({"uses": "metio/ci/.github/workflows/clojure.yml@abc"}, job_key),
+			"release": {"needs": ["call"], "cache-mode": "none", "steps": [release_step]},
+		},
+	},
+	top_key,
+)
+
+test_calling_job_counts_like_any_other if {
+	none := {"cache-mode": "none"}
+	write := {"cache-mode": "write"}
+	warned == set() with input as calling_release(none, {})
+	warned == {"call"} with input as calling_release(write, none)
+	warned == set() with input as calling_release(none, write)
+	warned == set() with input as calling_release({}, none)
+	warned == {"call"} with input as calling_release({}, {})
 }
 
 test_top_level_key_covers_every_job if {

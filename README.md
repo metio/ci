@@ -664,6 +664,13 @@ check hashes the commit and all files on disk itself, ignored ones included,
 since git's own answers come from the same directory. Poms are not listed: they
 decide only which jars resolve, and each of those has to be in the lock.
 
+The check reads the default Maven repository. It fails when that holds no jar
+although the lock lists some, and when `deps.edn` or `bb.edn` sets
+`:mvn/local-repo` at its top level, because the jars would be somewhere else. It
+does not see a command that moves the repository itself, with `-Sdeps`, a
+`deps.edn` under `CLJ_CONFIG` or one in a subdirectory, so look for those when
+reviewing a workflow or the `:prepare` commands.
+
 babashka decides which deps.clj tools and which Clojure a project gets by
 default, so a new babashka would fail the check in an unrelated pull request. Two
 pins prevent that: `org.clojure/clojure` with its version in the `:deps` of
@@ -678,9 +685,10 @@ pins prevent that: `org.clojure/clojure` with its version in the `:deps` of
 A job that gives `breto` its `packages` directly does not read that file and sets
 the variable in its `env`.
 
-Two kinds of git dependency cannot be locked, because their checkouts differ from
-their commits: one with `:deps/prep-lib`, which compiles into the checkout, and
-one whose `.gitattributes` rewrite files on checkout. The check fails for both.
+Three kinds of git dependency cannot be locked, because their checkouts differ
+from their commits: one with `:deps/prep-lib`, which compiles into the checkout,
+one whose `.gitattributes` rewrite files on checkout, and one with a submodule.
+The check fails for all three.
 
 ### `babashka-executable`
 
@@ -1215,8 +1223,9 @@ only warns:
   or needs a job that does, so a `workflow_dispatch` on another ref releases nothing.
 - **Releases without caches** — a job that runs [`needs-release`](#needs-release) or
   `gh release create`, and every job it needs, declares `cache-mode: none` on the
-  job or at the top level of the workflow; for a job that calls a reusable
-  workflow only the top level counts. A missing key is a warning. A job whose
+  job or at the top level of the workflow. The key of the job wins, also on a job
+  that calls a reusable workflow, where it limits the called workflow. Any other
+  mode, or none declared, is a warning. A job whose
   `cache-mode` is `none` runs no step that restores or saves a cache:
   `actions/cache`, [`leaks`](#leaks) and [`harper`](#harper) not at all,
   [`breto`](#breto), [`clojure-deps`](#clojure-deps) and `actions/setup-go` only
