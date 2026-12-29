@@ -20,6 +20,9 @@ the versioning live in one place. There is no application code here.
   Maven. `maven.yml` deliberately owns no analysis tools: the metio parent POM
   (`wtf.metio.maven:maven-parent`) binds them into `verify`, so a gate is added in
   the POM, not here.
+- `.github/workflows/ci-full.yml` — one job that runs the caller's `breto run
+  ci-full`. It never looks whether the command exists, so a repo without one
+  fails; `test/ci-full/run.sh` extracts the `full` step with yq and tests that.
 - `calver/action.yml` — compute the next calendar version.
 - `clojure.yml` splits its test suite into parallel shards with `test-shards`;
   the split is the `partition` step of its `test-plan` job, which
@@ -163,6 +166,10 @@ the pinned ref — no second checkout, no ref drift.
   avoid bash 4 features (`declare -A`, `mapfile`, `${v,,}`, `[[ -v ]]`).
   `breto run ci-bash` parses every bash script with bash 3.2 in a container;
   it catches syntax only, not runtime differences such as the empty array.
+- This repo's `ci-full` is `ci-local` (`ci-lint`) and `ci-bash`, which needs a
+  container runtime. `verify.yml` runs it through the `ci-full.yml` of the same
+  commit, which pins a released `breto` action; the `toolchains` job is what runs
+  `./breto` with the toolchains registry on every pull request.
 - `verify.yml`'s `changes` job diffs the pull request's or the merge group's
   range and fails when the event gives neither, so the queue runs the probes
   its entry's own delta touches; the `dco` dogfood job runs only on pull

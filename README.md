@@ -14,6 +14,7 @@ language or build tool, so every project gets the same gates from one place.
 |---|---|
 | [`baseline.yml`](.github/workflows/baseline.yml) | Every repository — secret scanning with [`leaks`](#leaks), the [DCO](#developer-certificate-of-origin) gate, REUSE compliance, the prose lint of [`harper`](#harper) and the [convention policies](#convention-policies) |
 | [`lint.yml`](.github/workflows/lint.yml) | Every project — `breto run ci-lint` (typos, yamllint, actionlint, zizmor, markdownlint) from the caller's `@lint` group |
+| [`ci-full.yml`](.github/workflows/ci-full.yml) | Projects whose whole CI fits one job — `breto run ci-full`, the command that runs [everything CI checks](#full-gate) |
 | [`golang.yml`](.github/workflows/golang.yml) | Go projects — build, race tests, vet, staticcheck, gosec, gofumpt, govulncheck, and (auto-detected) arch-go and envtest |
 | [`clojure.yml`](.github/workflows/clojure.yml) | Clojure projects — test, clj-kondo, eastwood + splint, cljfmt, and clj-watson vulnerabilities, all through `deps.edn` aliases, with the dependencies resolved once per run into a cache that `warm-only: true` saves on `main` |
 | [`rust.yml`](.github/workflows/rust.yml) | Rust projects — build and test with the locked dependencies, rustfmt, clippy with warnings as errors, and (with a `deny.toml`) cargo-deny |
@@ -75,6 +76,71 @@ jobs:
 
 The Verify aggregate lists the `lint` job like any other. The sole input,
 `runs-on`, exists for the rare runner override.
+
+### Full gate
+
+The convention for metio repositories is two breto commands in `.breto.edn`:
+
+- `ci-local` holds what runs before a push: formatting, lint, type and compile
+  checks and the fast tests.
+- `ci-full` is what CI runs: `ci-local` and everything slower, such as
+  integration and end-to-end suites, native builds and fuzz tests. It depends on
+  `ci-local`, so CI never skips a check that ran before the push.
+
+```clojure
+{:packages ["@babashka" "@lint"]
+ :commands {"ci-test" {:run ["bb" "test"]
+                       :description "Run the test suite"}
+            "ci-local" {:depends ["ci-lint"]
+                        :description "What runs before a push"}
+            "ci-full" {:depends ["ci-local" "ci-test"]
+                       :description "What CI runs"}}}
+```
+
+`ci-full.yml` runs `breto run ci-full` in one job, and the Verify aggregate
+lists that job like any other:
+
+```yaml
+jobs:
+  full:
+    name: Full            # the check reads "Full / ci-full"
+    uses: metio/ci/.github/workflows/ci-full.yml@<sha>
+    with:
+      clojure-prepare: bb prepare
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `runs-on` | `ubuntu-latest` | The runner, Linux or macOS. A platform matrix is a `strategy.matrix` of the calling job that sets this input |
+| `timeout-minutes` | `30` | The time limit of the job. A hosted runner ends every job after 360 minutes |
+| `clojure-prepare` | empty | Commands that download Clojure dependencies, one per line, which [`clojure-deps`](#clojure-deps) caches and retries. A workflow on `main` that calls `clojure-deps` with the same text saves the cache pull requests restore |
+
+A repository without a `ci-full` command fails the job. The commands find the
+job's read-only token in `GH_TOKEN`. The job caches the breto packages and, with
+`clojure-prepare`, the Clojure dependencies; cargo, Go and Maven caches exist
+only in the workflows of those languages.
+
+**A check moves from `ci-local` to `ci-full`** when its measured duration makes
+people wait at every push, or when it needs a service, a container or another
+platform than the one in front of them. Measure before moving one: a slow check
+that finds most mistakes is worth its time before the push.
+
+**In place of a language workflow or `lint.yml`**, call `ci-full.yml` only when
+`ci-full` covers every check that workflow runs, including the ones easily
+forgotten: clj-watson in `clojure.yml`, govulncheck in `golang.yml`,
+cargo-deny in `rust.yml`. Beside one of them it runs the shared checks twice, so
+a repository picks one or the other. [`baseline.yml`](#baseline) stays in every
+case.
+
+**Separate jobs** fit better when the checks take long together. breto runs the
+commands of `:depends` one after another and stops at the first failure, so one
+red run names one failing check and lasts as long as all of them in sum, where
+parallel jobs name every failure and last as long as the slowest. Separate jobs
+are also the way for checks that need a service container, a secret or Windows,
+and for a suite too long for one runner. `ci-full` takes no arguments, so a
+repository splits it by giving each part a command and a job of its own that sets
+up [`breto`](#breto) and runs that command. Together the jobs run every command
+`ci-full` depends on.
 
 ### Golang
 
@@ -389,8 +455,8 @@ jobs:
 `runs-on`, `project` (default `.`), `registries` (default
 `github:metio/toolchains`), and `repository` with `path` for a project the CI
 job checks out from another repository. The default warms `ubuntu-latest` with
-the repository's own `.breto.edn`, which is what `lint.yml`, `rust.yml` and the
-other pipelines here set up. A setup that differs from the CI job's in any of
+the repository's own `.breto.edn`, which is what `lint.yml`, `ci-full.yml`,
+`rust.yml` and the other pipelines here set up. A setup that differs from the CI job's in any of
 these warms a key no run looks up. The caches of the language pipelines
 (cargo, Go modules, Maven) are keyed inside those workflows and stay cold on
 pull requests unless the caller's CI also runs on `main`.
