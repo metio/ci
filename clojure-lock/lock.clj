@@ -11,7 +11,8 @@
 ;;   prepare   print the commands the lock was generated from
 ;;
 ;; Exit codes: 0 when everything matches, 1 on a mismatch, a file the lock does
-;; not list or a failed resolve, 2 on a usage error or an unreadable lock.
+;; not list, a Maven repository the project does not use or a failed resolve, 2 on
+;; a usage error or an unreadable file.
 ;;
 ;; The stores are untrusted input. Nothing in them is loaded or run here, and
 ;; what git answers about a checkout counts only after its bytes were hashed.
@@ -20,7 +21,8 @@
             [babashka.process :as process]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [edamame.core :as edamame])
   (:import (java.io ByteArrayOutputStream)
            (java.nio.file Files LinkOption)
            (java.security MessageDigest)))
@@ -134,9 +136,11 @@ generate only:
   "The raw bytes of a commit, nil when the repository lacks it."
   [checkout sha]
   ;; GIT_DIR and its relatives would point git at another repository, and a
-  ;; replace ref would answer with another object.
+  ;; replace ref would answer with another object. A repository that calls
+  ;; itself a partial clone makes git fetch a missing commit, with a command
+  ;; its own config names.
   (let [env (-> (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv))
-                (assoc "GIT_NO_REPLACE_OBJECTS" "1"))
+                (assoc "GIT_NO_REPLACE_OBJECTS" "1" "GIT_NO_LAZY_FETCH" "1"))
         {:keys [exit out]} @(process/process
                              ["git" "-C" (str checkout) "cat-file" "commit" sha]
                              {:out :bytes :err :string :env env})]
@@ -218,6 +222,21 @@ generate only:
 
 (defn tools-jar? [k]
   (some? (re-matches #"[^/]+/ClojureTools/clojure-tools-[0-9][^/]*\.jar" k)))
+
+(defn refuse-redirect
+  "Ends the run when the project sends its jars to a Maven repository of its
+  own, since the one checked here would not be the one the build uses. bb.edn
+  may hold code in its tasks, which edamame reads and nothing evaluates."
+  []
+  (doseq [file ["deps.edn" "bb.edn"]
+          :when (fs/exists? file)]
+    (let [config (try (edamame/parse-string (slurp (fs/file file)) {:all true})
+                      (catch Exception e
+                        (fail 2 (str file " is not readable: " (ex-message e)))))]
+      (when-not (map? config)
+        (fail 2 (str file " is not a map")))
+      (when (contains? config :mvn/local-repo)
+        (fail 1 (str file " sets :mvn/local-repo, so its jars would go unchecked; remove the key"))))))
 
 ;; --------------------------------------------------------------- the lock
 
@@ -372,19 +391,25 @@ generate only:
       code)))
 
 (defn verify-command [{:keys [lock m2 gitlibs tools]}]
+  (refuse-redirect)
   (let [locked (read-lock lock)
         mvn (scan-mvn m2)
         git (scan-git gitlibs)
         found-tools (scan-tools tools)
         code (report (str "The dependencies do not match " lock)
-                     (without-empty {:mvn (diff-digests (:mvn locked) mvn)
+                     (without-empty {:mvn (if (and (empty? mvn) (seq (:mvn locked)))
+                                             ;; The build resolved somewhere else.
+                                             {:empty [m2]}
+                                             (diff-digests (:mvn locked) mvn))
                                      :git (diff-git (:git locked) git)
                                      :tools (diff-tools (:tools locked) found-tools)}))]
     (when (zero? code)
       (println (count mvn) "jars," (count git) "git checkouts and"
                (count (:files found-tools)) "deps.clj tools files match" lock)
-      (when (and (empty? mvn) (seq (:mvn locked)))
-        (println (str "::warning::" m2 " holds no jar, although " lock " lists some"))))
+      ;; A lock may list more than one build needs, so these can be right.
+      (doseq [[store dir found] [[:git gitlibs git] [:tools tools (:files found-tools)]]
+              :when (and (empty? found) (seq (store locked)))]
+        (println (str "::notice::" dir " is empty, although " lock " lists " store " entries"))))
     code))
 
 (defn prepare-command [{:keys [lock]}]
@@ -428,6 +453,9 @@ generate only:
         commands (vec (or (seq prepare) (:prepare existing)))]
     (when (empty? commands)
       (fail 2 "generate needs --prepare, since no existing lock names the commands"))
+    (when-let [command (first (filter #(re-find #"[\r\n]" %) commands))]
+      (fail 2 (str "a --prepare command is one line, not " (pr-str command))))
+    (refuse-redirect)
     (fs/with-temp-dir [temp {}]
       (let [scratch (fs/canonicalize temp)
             env (isolation scratch (or bb (running-bb)))

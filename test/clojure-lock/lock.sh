@@ -123,12 +123,35 @@ verify() {
 
 dir=$(stores untouched)
 expect "clean stores" 0 "2 jars, 1 git checkouts and 3 deps.clj tools files match" verify "$dir"
-expect "no stores at all" 0 "holds no jar" verify "${work}/nowhere"
+expect "no stores at all" 1 ":mvn :empty" verify "${work}/nowhere"
+expect "no git checkouts" 0 "${work}/nowhere is empty, although ${good} lists :git" verify "$dir" --gitlibs "${work}/nowhere"
+expect "no deps.clj tools" 0 "${work}/nowhere is empty, although ${good} lists :tools" verify "$dir" --tools "${work}/nowhere"
 expect "GIT_DIR of a caller" 0 "" env GIT_DIR=/nonexistent bash -c "bb --config '${root}/clojure-lock/bb.edn' '${root}/clojure-lock/lock.clj' verify --lock '$good' --m2 '${dir}/m2' --gitlibs '${dir}/gitlibs' --tools '${dir}/tools'"
 
 mkdir -p "${work}/project"
 echo '{:deps {no/such {:mvn/version "0"}} :paths ["evil"]}' > "${work}/project/bb.edn"
 expect "a bb.edn in the working directory" 0 "match" bash -c "cd '${work}/project' && bb --config '${root}/clojure-lock/bb.edn' '${root}/clojure-lock/lock.clj' verify --lock '$good' --m2 '${dir}/m2' --gitlibs '${dir}/gitlibs' --tools '${dir}/tools'"
+
+# inside DIR COMMAND... runs the command in a project directory.
+inside() { (cd "$1" && shift && "$@"); }
+
+# Every jar of the checked repository matches, but the project fills another.
+for name in deps.edn bb.edn; do
+  for config in '{:mvn/local-repo "elsewhere" :tasks {t (re-find #"x" "x")}}' '#:mvn{:local-repo "elsewhere"}'; do
+    rm -rf "${work}/redirect"
+    mkdir "${work}/redirect"
+    printf '%s\n' "$config" > "${work}/redirect/${name}"
+    expect "verify with ${config} in ${name}" 1 "${name} sets :mvn/local-repo" inside "${work}/redirect" verify "$dir"
+    expect "generate with ${config} in ${name}" 1 "${name} sets :mvn/local-repo" inside "${work}/redirect" lock generate --lock "${work}/redirect/lock.edn" --prepare true
+    check "a refused generate wrote a lock" test ! -e "${work}/redirect/lock.edn"
+  done
+done
+rm -rf "${work}/redirect"
+mkdir "${work}/redirect"
+echo '{:aliases {:x {:mvn/local-repo "elsewhere"}}}' > "${work}/redirect/deps.edn"
+expect "the key inside an alias" 0 "2 jars" inside "${work}/redirect" verify "$dir"
+echo '{:deps' > "${work}/redirect/deps.edn"
+expect "a deps.edn that does not parse" 2 "deps.edn is not readable" inside "${work}/redirect" verify "$dir"
 
 flat="${work}/flat"
 cp -R "${clean}/tools/${version}/ClojureTools" "$flat"
@@ -202,6 +225,24 @@ dir=$(stores git-missing)
 rm -rf "${dir:?}/${bare}/objects"
 mkdir "${dir}/${bare}/objects"
 expect "a repository without the commit" 1 ":git :missing-commit" verify "$dir"
+
+# git would fetch the missing commit with the command this config names.
+dir=$(stores git-lazy)
+repo="${dir}/${bare}"
+rm -rf "${repo:?}/objects"
+mkdir "${repo}/objects"
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "${work}/ran" > "${work}/uploadpack"
+chmod +x "${work}/uploadpack"
+git -C "$repo" config core.repositoryFormatVersion 1
+git -C "$repo" config extensions.partialClone origin
+git -C "$repo" config remote.origin.promisor true
+git -C "$repo" config remote.origin.url "$origin"
+git -C "$repo" config remote.origin.uploadpack "${work}/uploadpack"
+git -C "${dir}/${checkout}" cat-file commit "$sha" > /dev/null 2>&1 || true
+check "git did not run the configured command, so the case proves nothing" test -e "${work}/ran"
+rm -f "${work}/ran"
+expect "a missing commit in a partial clone" 1 ":git :missing-commit" verify "$dir"
+check "verify ran a command the checked repository names" test ! -e "${work}/ran"
 
 dir=$(stores git-stray)
 mkdir -p "${dir}/gitlibs/libs/acme/lib/v1"
@@ -298,6 +339,8 @@ expect "a changed digest" 1 ":mvn :changed" generate --lock "${work}/changed.edn
 expect "a changed digest with --prune" 1 ":mvn :changed" generate --lock "${work}/changed.edn" --prune
 check "a refused generate wrote the lock" cmp "${work}/before.edn" "${work}/changed.edn"
 
+expect "a prepare command of two lines" 2 "is one line" generate --lock "${work}/lines.edn" --prepare "$(printf 'clojure resolve a\ntrue')"
+check "a refused --prepare wrote a lock" test ! -e "${work}/lines.edn"
 expect "a prepare command that fails" 1 "failed with status 3" generate --lock "$fresh" --prepare "exit 3"
 expect "a resolve that yields no jar" 1 "resolved no jar" generate --lock "$fresh" --prepare true
 
