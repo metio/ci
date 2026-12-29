@@ -810,6 +810,197 @@ checksums). Needs `permissions: { id-token: write }`:
     file: dist/SHA256SUMS
 ```
 
+### `release-manifest`
+
+Renders and checks the release manifest: one file that names the checksum file
+of every release of the covered repositories, numbered and chained to its
+predecessor. A reader holding the newest manifest can tell a release that was
+withdrawn, replaced or never published from one it merely failed to see. The
+action holds no key, signs nothing, publishes nothing and judges no signature
+of a manifest.
+
+`candidate` renders the next unsigned manifest. One repository, the channel,
+calls it from a workflow of its own; release workflows stay as they are:
+
+```yaml
+# .github/workflows/candidate.yml in the channel repository
+# SPDX-License-Identifier: 0BSD
+name: Candidate
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          persist-credentials: false
+      - uses: metio/ci/breto@<sha>
+        with:
+          packages: jq
+      - id: candidate
+        uses: metio/ci/release-manifest@<sha>
+        with:
+          command: candidate
+          repositories: repositories.txt
+          exclusions: exclusions.txt # optional
+      - uses: actions/upload-artifact@<sha>
+        with:
+          name: candidate-${{ steps.candidate.outputs.sequence }}
+          path: ${{ steps.candidate.outputs.directory }}
+```
+
+`check` judges the format of a manifest, its link to the predecessor and its
+age:
+
+```yaml
+- uses: metio/ci/release-manifest@<sha>
+  with:
+    command: check
+    manifest: manifest
+    previous: previous # required unless the manifest has sequence 1
+    max-age: "48"      # hours, required
+```
+
+`release-manifest/candidate.sh` and `release-manifest/check.sh` do the same
+outside a workflow, under bash 3.2 and newer. Both need `jq`, and `candidate.sh`
+also `gh` and `cosign`.
+
+#### Covered repositories
+
+`repositories` names a file with one line `<repo> <asset> <since>` per
+repository of metio. `{version}` in the asset stands for the tag of the release,
+and releases published at or before `since` are left out. A line that starts
+with `#` is a comment:
+
+```text
+ansible-wrapper SHA256SUMS 2026-11-01T15:23:14Z
+aro aro_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+breto breto_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+jaas jaas_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+kajero SHA256SUMS 2026-11-01T15:23:14Z
+krei krei_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+matrix-alertmanager-receiver matrix-alertmanager-receiver_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+packages packages_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+pasejo SHA256SUMS 2026-11-01T15:23:14Z
+pasejo-android SHA256SUMS 2026-11-01T15:23:14Z
+redclock SHA256SUMS 2026-11-01T15:23:14Z
+stageset-controller stageset-controller_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+terraform-provider-pasejo terraform-provider-pasejo_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+tik SHA256SUMS 2026-11-01T15:23:14Z
+toolchains toolchains_{version}_SHA256SUMS 2026-11-01T15:23:14Z
+yosql SHA256SUMS 2026-11-01T15:23:14Z
+```
+
+Since that instant every release of these repositories carries its checksum
+file and the bundle `<asset>.bundle`. A candidate lists each release published
+after the instant of the previous manifest and at or before its own, which lies
+`settle` minutes before the run. Drafts and prereleases are left out.
+
+A release is listed when its bundle verifies for the `release.yml` of its
+repository on `main`, and when the bundle was signed at most 600 seconds before
+and at most 60 seconds after the release was published. The second rule keeps an
+old checksum file and its bundle, which still verify, from passing as a new
+release. Somebody who can write releases can still swap two builds of one
+repository signed within 600 seconds of the publication, if the original is
+removed first or belongs to an earlier manifest.
+
+One release that cannot be listed fails the whole candidate, after every release
+was judged and every problem reported. Run it again after a failed download. For
+a release that stays refused, add a line `<repo> <tag> <reason>` to the file
+`exclusions` names, and release again.
+
+#### Format
+
+A manifest is ASCII with LF line endings, a final newline and no blank line:
+
+```text
+metio-release-manifest 1
+sequence 2
+instant 2026-12-02T00:00:00Z
+previous 147f33d46aa58378fea63610701d934e42002188fa32484d15477f8f151d7052
+ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb  metio/tik/2026.12.1060000/SHA256SUMS
+```
+
+- `sequence` counts from 1, without leading zeros and with at most 9 digits.
+- `instant` is a real date in UTC, later than the instant of the predecessor.
+- `previous` is the SHA-256 of the predecessor's bytes, or `none` in sequence 1.
+- Each further line is the SHA-256 of an asset, two spaces and
+  `metio/<repo>/<tag>/<asset>`. The three names consist of letters, digits and
+  `. _ + -`, and none is `.` or `..`.
+- The lines ascend by repository, then tag, then asset, each compared bytewise
+  as its own field, so `metio/tik` comes before `metio/tik-store`. No path
+  appears twice.
+- A manifest without entries is valid. The channel publishes one on every turn
+  of its cadence, so silence differs from nothing to report.
+
+A manifest is published as three assets of one release, and is no manifest when
+a signature is missing or invalid:
+
+| Asset | Content |
+| --- | --- |
+| `manifest` | the manifest |
+| `manifest.mldsa87-p384.sig` | its composite signature, id-MLDSA87-ECDSA-P384-SHA512 |
+| `manifest.slh-dsa-sha2-256s.sig` | its SLH-DSA-SHA2-256s signature, pure |
+
+Both signatures cover the exact bytes of `manifest` under the context
+`metio-release-manifest`.
+
+`sha256sum -c manifest` and `shasum -a 256 -c manifest` check downloaded assets
+that lie at the paths a manifest names, and ignore its four header lines with a
+warning. Without entries `shasum` exits 1, which says nothing about the manifest.
+
+#### Signing and publishing a manifest
+
+The candidate is untrusted input to the signer. Its directory holds the
+evidence: `manifest`, `previous`, every asset and bundle at the path the
+manifest names, and `releases.tsv` with the path, publication, log time, log
+index and digest of each entry. Before signing, check:
+
+1. both signatures of `previous`, with the pinned keys, and that it is the
+   manifest signed last;
+2. the manifest: `check.sh --previous previous --max-age 24 manifest`;
+3. the assets: `sha256sum -c manifest`, when the manifest has entries;
+4. each bundle:
+
+   ```shell
+   cosign verify-blob "metio/$repo/$tag/$asset" \
+     --bundle "metio/$repo/$tag/$asset.bundle" \
+     --certificate-identity "https://github.com/metio/$repo/.github/workflows/release.yml@refs/heads/main" \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+
+5. the log time of each bundle, `integratedTime` in its only log entry, against
+   the publication in `releases.tsv`. The top level of the bundle must hold
+   exactly `mediaType`, `messageSignature` and `verificationMaterial`: cosign
+   also accepts an older format, in which it does not check a log time written
+   there. The publication is GitHub's word and carries no signature.
+
+Attach the three assets to a draft release tagged `manifest-<sequence>`, then
+publish it. GitHub never frees the tag of a deleted immutable release, so publish
+as `manifest-<sequence>.1`, `.2` and so on when that tag is burnt. `candidate`
+warns about a channel release that lacks one of the three assets and ignores it.
+The remaining sequences must run from 1 without a gap or a repetition.
+
+#### Reading a manifest
+
+The manifest that covers a release is the one with the lowest sequence whose
+instant is at or after the release's `published_at`. A release it does not list
+is not released, and no later manifest adds it. The remedy is a new release.
+
+`max-age` follows the cadence of the channel. Give it at least twice the
+cadence, so one failed turn does not turn into refusals, and run `check` on the
+newest manifest on a schedule of its own to learn when the channel falls silent.
+
+Other readers of the format test against
+[`cases.tsv`](test/release-manifest/cases.tsv) and its examples at a pinned
+version of this repository that Renovate keeps current, instead of a copy.
+
 ### `container-release`
 
 Builds and pushes a multi-arch image (SBOM + provenance + OCI labels) and signs

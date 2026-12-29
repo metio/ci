@@ -42,6 +42,10 @@ the versioning live in one place. There is no application code here.
   release-notes and policy-check install git-cliff and conftest only when the
   archive matches the SHA-256 input pinned beside the version input; bump both
   together. `test/downloads/checksum.sh` tests the install steps.
+- `release-manifest/action.yml` — render (`candidate.sh`) and check (`check.sh`) the
+  org-wide release manifest; the README section holds the format. Both scripts run
+  under bash 3.2, and `test/release-manifest/` holds their tests and the examples
+  other readers of the format test against, stored byte for byte (`-text`).
 - `central-quota/action.yml` — the shared Maven Central budget (7 releases per
   org per month). Holds the canonical list of Central-publishing repos and the
   monthly slot calendar that goes with it; see the README section.
