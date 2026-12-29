@@ -3,4 +3,8 @@
 
 {:packages ["@lint" "yq"]
  :commands {"ci-bash" {:run ["bash" "test/bash-syntax.sh"]
-                       :description "Parse the bash of every action and workflow with the bash on PATH and with bash 3.2, the bash of macOS runners"}}}
+                       :description "Parse the bash of every action and workflow with the bash on PATH and with bash 3.2, the bash of macOS runners"}
+            "ci-local" {:depends ["ci-lint"]
+                        :description "What runs before a push: every lint"}
+            "ci-full" {:depends ["ci-local" "ci-bash"]
+                       :description "What CI runs: ci-local and the bash 3.2 parse, which needs a container runtime"}}}

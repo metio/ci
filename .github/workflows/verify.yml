@@ -32,6 +32,7 @@ jobs:
       detect-repo-type: ${{ steps.paths.outputs.detect-repo-type }}
       verify-changes: ${{ steps.paths.outputs.verify-changes }}
       release-paths: ${{ steps.paths.outputs.release-paths }}
+      ci-full: ${{ steps.paths.outputs.ci-full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -66,10 +67,16 @@ jobs:
             echo "detect-repo-type=$(touches '^((detect-repo-type|test/detect-repo-type)/|\.github/workflows/verify\.yml$)')"
             echo "verify-changes=$(touches '^(\.github/workflows/verify\.yml$|test/verify-changes/)')"
             echo "release-paths=$(touches '^(\.github/workflows/(release|verify)\.yml$|[^/]+/action\.yml$|test/release-paths/)')"
+            echo "ci-full=$(touches '^(\.github/workflows/(ci-full|verify)\.yml$|test/ci-full/)')"
           } >> "$GITHUB_OUTPUT"
-  lint:
+  ci-full:
+    # Every check of this repository, through the workflow of this commit.
+    uses: ./.github/workflows/ci-full.yml # zizmor: ignore[self-repository] runs the ci-full workflow of this commit
+  toolchains:
+    # ci-full.yml pins a released breto action, so this job runs the action of
+    # this commit with the registry every project names.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -77,11 +84,22 @@ jobs:
       - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
         with:
           registries: github:metio/toolchains
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: breto run ci-lint
-      - name: Parse the bash of every action and workflow with bash 3.2
-        run: breto run ci-bash
+      - run: breto run ci-yaml
+  ci-full-probe:
+    # A project without a ci-full command and a failing ci-local fail the job.
+    needs: [changes]
+    if: needs.changes.outputs.ci-full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: yq
+      - name: Run the full step in scratch projects
+        run: bash test/ci-full/run.sh
   babashka-executable:
     needs: [changes]
     if: needs.changes.outputs.babashka-executable == 'true'
@@ -464,7 +482,8 @@ jobs:
     # consumers via golang.yml.
     name: Verify
     needs:
-      [changes, lint, dco, dco-range, policy, breto, babashka-executable, leaks-probe, harper-probe,
+      [changes, ci-full, ci-full-probe, toolchains, dco, dco-range, policy, breto,
+       babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
        maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes,
        release-paths]

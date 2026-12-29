@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: Full gate
+
+# Reusable job that runs `breto run ci-full`, everything the CI of a metio
+# project checks. The calling repo's .breto.edn defines the command, which
+# depends on ci-local, the checks a push needs. A repo without a ci-full
+# command fails the job.
+#
+#   jobs:
+#     full:
+#       name: Full          # so the check reads "Full / ci-full"
+#       uses: metio/ci/.github/workflows/ci-full.yml@<sha>
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner label for the job.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: >
+          Time limit of the job. GitHub ends a job on a hosted runner after
+          360 minutes whatever the limit says.
+        type: number
+        default: 30
+      clojure-prepare:
+        description: >
+          The commands that download the Clojure dependencies ci-full needs,
+          one per line, such as `bb prepare`, handed to the clojure-deps
+          action, which caches and retries them. Empty skips that step.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ci-full:
+    name: ci-full
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: metio/ci/breto@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
+        with:
+          registries: github:metio/toolchains
+      - if: inputs.clojure-prepare != ''
+        uses: metio/ci/clojure-deps@07236db4ab0856cd25373ba97f526103b3a777ba # 2026.12.18203606
+        with:
+          prepare: ${{ inputs.clojure-prepare }}
+      - id: full
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: breto run ci-full
