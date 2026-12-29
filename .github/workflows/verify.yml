@@ -499,7 +499,10 @@ jobs:
       - name: Do the same under bash 3.2
         run: |
           set -euo pipefail
-          jq=$(readlink -f "$(command -v jq)")
+          # The jq on PATH is a breto script that needs breto; targets/ links the
+          # binary, which is static and so runs in the container.
+          jq=$(readlink -f "${BRETO_ENV_BIN}/../targets/jq")
+          [ -x "$jq" ] || { echo "::error::breto linked no jq binary at ${jq}"; exit 1; }
           docker run --rm --network none \
             --volume "${PWD}:/ci:ro" --volume "${jq}:/usr/local/bin/jq:ro" --workdir /ci \
             docker.io/library/bash:3.2 bash -euc '
