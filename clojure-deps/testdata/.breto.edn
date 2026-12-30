@@ -1,4 +1,8 @@
 ;; SPDX-FileCopyrightText: The ci Authors
 ;; SPDX-License-Identifier: 0BSD
 
-{:packages ["@jdk25" "@clojure"]}
+;; deps-lock.edn pins what these files resolve. The deps.clj tools and the
+;; default Clojure move with babashka, so both versions are named: the tools
+;; here, Clojure in deps.edn and bb.edn.
+{:packages ["@jdk25" "@clojure"]
+ :env {"DEPS_CLJ_TOOLS_VERSION" "1.12.6.1673"}}

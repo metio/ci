@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+# GitHub accepts these; actionlint 1.7.12 does not know them.
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+  .github/workflows/clojure.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined in object type'

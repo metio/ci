@@ -267,6 +267,12 @@ Cognitect test runner). kaocha loads every test namespace before it applies
 top of its own tests, and more shards stop paying off once that load
 dominates. The default of 1 runs the whole suite in the `test` job.
 
+In a repository with a [`deps-lock.edn`](#clojure-lock), the `lock` job resolves
+the lock's commands without any cache and fails when a dependency is missing
+from the lock or differs from it, so a dependency bump without its lock update
+fails on its pull request. `lock` names another path. Without the file the job
+passes with a notice.
+
 ### Hugo
 
 The Hugo pipeline installs the calling repo's tools with the [`breto`](#breto)
@@ -566,6 +572,123 @@ mirror of Maven Central, `https://maven-central.storage-download.googleapis.com/
 through a user `deps.edn` under `CLJ_CONFIG`, which the action also exports to
 the later steps of the job; `mirror: ""` keeps central. Outputs: `cache-hit`,
 `key` and `mirror-used`.
+
+`cache: "false"` neither restores nor saves the cache, and `lock` checks
+everything the commands downloaded against a [`clojure-lock`](#clojure-lock)
+file. A release sets both.
+
+### `clojure-lock`
+
+Fails unless every dependency on the runner matches a lock file committed to the
+repository. A git sha or a version in `deps.edn` does not guarantee that by
+itself: a cache any workflow on the default branch may write can hold other
+files, tools.gitlibs uses an existing checkout without looking at it, and Maven
+artifacts come with checksums from the server that serves them. A release
+therefore restores no cache and compares what it downloaded with the lock:
+
+```yaml
+# .github/workflows/release.yml in a Clojure project
+cache-mode: none
+
+jobs:
+  release:
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          persist-credentials: false
+      - uses: metio/ci/breto@<sha>
+        with:
+          registries: github:metio/toolchains
+          cache: "false"
+      - uses: metio/ci/clojure-deps@<sha>
+        with:
+          cache: "false"
+          lock: deps-lock.edn
+      - run: clojure -T:build uber
+      - uses: metio/ci/clojure-lock@<sha>
+      - uses: metio/ci/container-release@<sha>
+        with:
+          image: ghcr.io/metio/tool
+          version: ${{ steps.version.outputs.version }}
+          build-cache: "false"
+```
+
+`clojure-deps` checks the deps.clj tools before anything can start them, runs the
+commands the lock names and checks the result. `clojure-lock` goes after the last
+build step and before the first step that signs or publishes, and catches what a
+build step downloaded on its own. A job that resolves without `clojure-deps`,
+such as a native build on another runner, runs it as well. Its inputs are `lock`
+(default `deps-lock.edn`) and `working-directory`.
+
+actionlint 1.7.12 does not know `cache-mode`. This `.github/actionlint.yaml`
+silences that message alone:
+
+```yaml
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+```
+
+#### Writing the lock
+
+`generate` runs the commands a release needs against empty dependency stores,
+whatever the machine already holds, and writes what they downloaded. It runs from
+a checkout of this repository, in the directory of the project:
+
+```shell
+lock() { bb --config ../ci/clojure-lock/bb.edn ../ci/clojure-lock/lock.clj "$@"; }
+lock generate --prepare 'clojure -P -T:build' --prepare 'clojure -P -M:native'
+```
+
+The lock records the commands, so later runs need only `lock generate`. New
+dependencies are added and old entries stay, which is harmless; `--prune` drops
+the entries nothing resolved. A digest that changed for the same version is
+refused, because that is what an attack looks like. Comment lines at the start of
+the file survive, so the license header goes there. `lock verify` checks the
+stores of the machine, and `lock prepare` prints the commands.
+
+The file is EDN with one entry per line:
+
+```clojure
+{:version 1
+ :prepare ["clojure -P -T:build"]
+ :tools {"1.12.6.1673/ClojureTools/exec.jar" "<sha-256>"}
+ :mvn {"org/clojure/clojure/1.12.5/clojure-1.12.5.jar" "<sha-256>"}
+ :git {"io.github.metio/briko/<commit>" {:tree "<git tree id>"}}}
+```
+
+`:mvn` lists every jar of the Maven repository, `:tools` every file of the
+deps.clj tools, and `:git` every checkout of a git dependency. For a checkout the
+check hashes the commit and all files on disk itself, ignored ones included,
+since git's own answers come from the same directory. Poms are not listed: they
+decide only which jars resolve, and each of those has to be in the lock.
+
+The check reads the default Maven repository. It fails when that holds no jar
+although the lock lists some, and when `deps.edn` or `bb.edn` sets
+`:mvn/local-repo` at its top level, because the jars would be somewhere else. It
+does not see a command that moves the repository itself, with `-Sdeps`, a
+`deps.edn` under `CLJ_CONFIG` or one in a subdirectory, so look for those when
+reviewing a workflow or the `:prepare` commands.
+
+babashka decides which deps.clj tools and which Clojure a project gets by
+default, so a new babashka would fail the check in an unrelated pull request. Two
+pins prevent that: `org.clojure/clojure` with its version in the `:deps` of
+`deps.edn`, and of `bb.edn` if that has dependencies, and the tools version in
+`.breto.edn`:
+
+```clojure
+{:packages ["@jdk25" "@clojure"]
+ :env {"DEPS_CLJ_TOOLS_VERSION" "1.12.6.1673"}}
+```
+
+A job that gives `breto` its `packages` directly does not read that file and sets
+the variable in its `env`.
+
+Three kinds of git dependency cannot be locked, because their checkouts differ
+from their commits: one with `:deps/prep-lib`, which compiles into the checkout,
+one whose `.gitattributes` rewrite files on checkout, and one with a submodule.
+The check fails for all three.
 
 ### `babashka-executable`
 
@@ -1049,6 +1172,10 @@ The step refuses a `licenses` value that is empty or holds anything besides
 letters, digits and `. : + - ( )` separated by single spaces, so the value cannot
 add or override another label.
 
+The build reads and writes the layer cache `<image>:buildcache` in the registry,
+which every job allowed to push packages can write. `build-cache: "false"` builds
+every layer from scratch and leaves that cache alone.
+
 ## One required check per layer
 
 Each workflow ends in **one** aggregate job — `Verify` for the PR gate (build,
@@ -1073,7 +1200,8 @@ runs the policies' own unit tests, then `conftest test` checks the shipped files
 Run the same locally with `conftest verify --policy policy`, with conftest from
 `breto install conftest`.
 
-Each rule is a `deny`, so a violation fails the gate and blocks the merge:
+A violation of a rule fails the gate and blocks the merge, except where the rule
+only warns:
 
 - **SHA-pinned actions** — every `uses:` is a 40-char commit SHA (Renovate keeps
   it current); a mutable tag or branch ref lets the ref's owner change what runs
@@ -1093,6 +1221,16 @@ Each rule is a `deny`, so a violation fails the gate and blocks the merge:
 - **Releases from the default branch** — a job that runs [`needs-release`](#needs-release)
   or `gh release create` carries `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`,
   or needs a job that does, so a `workflow_dispatch` on another ref releases nothing.
+- **Releases without caches** — a job that runs [`needs-release`](#needs-release) or
+  `gh release create`, and every job it needs, declares `cache-mode: none` on the
+  job or at the top level of the workflow. The key of the job wins, also on a job
+  that calls a reusable workflow, where it limits the called workflow. Any other
+  mode, or none declared, is a warning. A job whose
+  `cache-mode` is `none` runs no step that restores or saves a cache:
+  `actions/cache`, [`leaks`](#leaks) and [`harper`](#harper) not at all,
+  [`breto`](#breto), [`clojure-deps`](#clojure-deps) and `actions/setup-go` only
+  with `cache: false`, [`container-release`](#container-release) only with
+  `build-cache: false`, and the other `setup-*` actions only without `cache`.
 - **Job timeouts** — every job declares `timeout-minutes`, so a hung step can't
   hold a runner for GitHub's 360-minute default. Jobs that call a reusable
   workflow are exempt (GitHub rejects `timeout-minutes` there).
@@ -1126,7 +1264,8 @@ It installs conftest, runs the policy unit tests, then checks the repo's
 `.github/workflows` and every `action.yml`/`action.yaml`. Add the `policy` job to
 the repo's [`Verify`](#one-required-check-per-layer) aggregate so a violation
 blocks the merge. The policies live at the action's pinned ref, so bumping the
-`policy-check` pin (Renovate does this) updates the rules too.
+`policy-check` pin (Renovate does this) updates the rules too. `fail-on-warn: "true"`
+makes the warnings fail as well.
 
 ## Developer Certificate of Origin
 

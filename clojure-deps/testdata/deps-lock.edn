@@ -1,0 +1,16 @@
+;; SPDX-FileCopyrightText: The ci Authors
+;; SPDX-License-Identifier: 0BSD
+
+{:version 1
+ :prepare ["clojure -P"
+           "bb prepare"]
+ :tools {"1.12.6.1673/ClojureTools/clojure-tools-1.12.6.1673.jar" "5fa14d28bd6df967533d4e4b5b2fefea1b9f733c7e689b1d07ae394b7f92e044"
+         "1.12.6.1673/ClojureTools/example-deps.edn" "83b067294f04c8012b026416d7a8135feab7be25a979f8393652338abbac461d"
+         "1.12.6.1673/ClojureTools/exec.jar" "f9b01e8492d13029c269e88ccb47fee5870dfd127136de48d7e67ca25eb3bc95"
+         "1.12.6.1673/ClojureTools/tools.edn" "4903442252f8f209ba98ea827b5d454005d8167c5b50a11a0055d869ce969259"}
+ :mvn {"org/clojure/clojure/1.12.5/clojure-1.12.5.jar" "dfdee131460216a84fef22e537bb0d0579965f8f70338d748323dff26f8e5a8b"
+       "org/clojure/core.specs.alpha/0.4.74/core.specs.alpha-0.4.74.jar" "eb73ac08cf49ba840c88ba67beef11336ca554333d9408808d78946e0feb9ddb"
+       "org/clojure/data.csv/1.1.1/data.csv-1.1.1.jar" "5837884c36237cc6b8b53eca5e5f013b8debe51c6c79a3b9084f6bd930ec388a"
+       "org/clojure/data.json/2.5.2/data.json-2.5.2.jar" "0938c730961d32b331ea7e5cd7c6a822c0a889def79d1c3f2af4dd201fdddeb3"
+       "org/clojure/spec.alpha/0.5.238/spec.alpha-0.5.238.jar" "94cd99b6ea639641f37af4860a643b6ed399ee5a8be5d717cff0b663c8d75077"}
+ :git {}}
