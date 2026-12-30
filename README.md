@@ -648,7 +648,8 @@ refused, because that is what an attack looks like. Comment lines at the start o
 the file survive, so the license header goes there. `lock verify` checks the
 stores of the machine, and `lock prepare` prints the commands.
 
-The file is EDN with one entry per line:
+The file is EDN with one entry per line. This is version 1 of the format; version
+2 adds a [verdict](#verdicts) to every Maven jar:
 
 ```clojure
 {:version 1
@@ -689,6 +690,86 @@ Three kinds of git dependency cannot be locked, because their checkouts differ
 from their commits: one with `:deps/prep-lib`, which compiles into the checkout,
 one whose `.gitattributes` rewrite files on checkout, and one with a submodule.
 The check fails for all three.
+
+#### Verdicts
+
+A digest says which jar is expected, and a verdict why that jar is trusted. In
+version 2 of the lock every entry of `:mvn` is a map with the digest, one verdict
+and the evidence for it. `:prepare`, `:tools` and `:git` are the same as in
+version 1:
+
+```clojure
+{:version 2
+ :prepare ["clojure -P -T:build"]
+ :tools {"1.12.6.1673/ClojureTools/exec.jar" "<sha-256>"}
+ :mvn {"org/a/1/a-1.jar" {:sha256 "<sha-256>", :verdict :pgp, :signer "7B121B76A7ED6CE6E60AD51784E913A8E3A748C0"}
+       "org/b/1/b-1.jar" {:sha256 "<sha-256>", :verdict :source-match, :repo "https://github.com/fipp/fipp", :tag "v0.6.29", :tag-commit "<commit>"}
+       "org/c/1/c-1.jar" {:sha256 "<sha-256>", :verdict :ancestor-match, :repo "https://github.com/yogthos/Selmer", :tag "v1.13.5", :tag-commit "<commit>", :commit "<commit>", :distance 4}
+       "org/d/1/d-1.jar" {:sha256 "<sha-256>", :verdict :commit-match, :repo "https://github.com/clj-commons/potemkin", :branch "master", :commit "<commit>"}
+       "org/e/1/e-1.jar" {:sha256 "<sha-256>", :verdict :reviewed-exception, :reason "Frozen artifact of 2009, unsigned, no source in the jar"}
+       "org/f/1/f-1.jar" {:sha256 "<sha-256>", :verdict :unexamined}}
+ :git {}}
+```
+
+| Verdict | Claim | Required | Optional |
+| --- | --- | --- | --- |
+| `:pgp` | the published signature is valid for this key | `:signer` | `:key :expired` |
+| `:source-match` | every non-generated entry and every class equals the tag's tree or its rebuild | `:repo`, `:tag`, `:tag-commit` | `:rebuild` |
+| `:ancestor-match` | the same, at an older commit the tag reaches | `:repo`, `:tag`, `:tag-commit`, `:commit`, `:distance` | `:rebuild` |
+| `:commit-match` | the same, at a commit on a branch, without a version tag | `:repo`, `:branch`, `:commit` | `:rebuild` |
+| `:reviewed-exception` | a person accepted the jar for the stated reason | `:reason` | |
+| `:unexamined` | none, nobody has looked yet | | |
+
+`:pgp` and `:source-match` are strong, the other four weak. A lock with an unknown
+verdict, or with a missing, malformed or additional key, is unreadable and fails:
+
+- `:signer` is the whole fingerprint of the primary key in upper case, which stays
+  the same when a signing subkey changes. `:key :expired` notes a valid signature
+  whose key has expired. A jar signed with a revoked key is a
+  `:reviewed-exception`.
+- `:repo` is an https URL without user name, query, trailing slash or `.git`.
+- `:tag-commit` and `:commit` are whole commit ids, and `:tag-commit` is the commit
+  a tag points at, not the tag object.
+- `:distance` is what `git rev-list --count <commit>..<tag-commit>` prints.
+- `:reason` is one line of at least 20 characters. Two jars whose bytecode only
+  `javap` finds equal do not match; a `:reason` may say so.
+- `:rebuild` tells how the classes of a jar were compiled for the comparison. It
+  belongs into the entry of every jar with classes. The lock does not show which
+  jars those are, so whoever repeats the comparison has to insist on it:
+
+```clojure
+{:classes 12
+ :command "clojure -T:build jar"
+ :classpath {"org/clojure/clojure/1.12.5/clojure-1.12.5.jar" "<sha-256>"}
+ :jdk {:major 25, :vendor "Eclipse Adoptium"}
+ :clojure "1.12.5" ; for Clojure code compiled ahead of time
+ :gensym-skip 0}    ; only with :clojure
+```
+
+`lock generate --version 2` starts a lock in this format or converts one of
+version 1. A jar without a verdict becomes `:unexamined`, and so does every new jar
+of a later `lock generate`, which keeps the version and the existing verdicts. It
+refuses `--version 1` for a version 2 lock. Before a repository moves to version 2,
+every `metio/ci` pin in it has to be at a release that reads it, since an older
+check fails on the file.
+
+The check prints how many jars claim each verdict and lists the weak entries, in
+the log and in the step summary. Verdicts never change whether it passes, and they
+have these limits:
+
+1. A verdict is a claim of whoever wrote the lock, and nothing here checks it. A
+   false `:pgp` or `:source-match` passes and is not in the list of weak entries.
+2. A strong verdict is only as good as its root. An author can name their own key
+   or their own fork, so it stands without the maintainer only when its `:signer`
+   or `:repo` was accepted for that Maven group before.
+3. An edit by hand can put a new digest beside an old verdict. `generate` refuses a
+   changed digest, the format cannot.
+4. An edit by hand back to version 1 drops all verdicts and passes.
+5. No process clears weak entries yet, so this makes them visible and gates
+   nothing. Such a process has to compare the lock with the one on the base branch
+   and ask the maintainer about every weak entry that is new or whose digest or
+   evidence changed, every `:signer` or `:repo` that is new for a group, every
+   entry rewritten under the same path, and every jar of a version 1 lock, as weak.
 
 ### `babashka-executable`
 

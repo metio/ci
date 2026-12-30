@@ -248,13 +248,146 @@ dir=$(stores git-stray)
 mkdir -p "${dir}/gitlibs/libs/acme/lib/v1"
 expect "a checkout not named by a full sha" 1 ":git :unlisted" verify "$dir"
 
+# --- verdicts
+
+zeros=$(printf '0%.0s' $(seq 64))
+id=$(printf 'c%.0s' $(seq 40))
+signer=7B121B76A7ED6CE6E60AD51784E913A8E3A748C0
+sum_a=$(sha256 "${clean}/m2/org/a/1/a-1.jar")
+sum_b=$(sha256 "${clean}/m2/org/b/2/b-2.jar")
+repo='https://github.com/acme/lib'
+jdk='{:major 25, :vendor "Eclipse Adoptium"}'
+rebuild="{:classes 3, :command \"clojure -T:build jar\", :classpath {\"x.jar\" \"${zeros}\"}, :jdk ${jdk}, :clojure \"1.12.5\", :gensym-skip 0}"
+
+# version2 FILE ENTRIES writes the good lock as version 2 with these :mvn entries.
+version2() {
+  {
+    sed -n '1,/^ :tools/p' "$good" | sed 's/:version 1/:version 2/'
+    sed -n '/ClojureTools\/exec.jar/,/tools.edn/p' "$good"
+    printf ' :mvn {%s}\n' "$2"
+    sed -n '/^ :git/p' "$good"
+  } > "$1"
+}
+
+judged="${work}/judged.edn"
+version2 "$judged" "\"org/a/1/a-1.jar\" {:sha256 \"${sum_a}\", :verdict :pgp, :signer \"${signer}\", :key :expired}
+       \"org/b/2/b-2.jar\" {:sha256 \"${sum_b}\", :verdict :source-match, :repo \"${repo}\", :tag \"v2\", :tag-commit \"${id}\", :rebuild ${rebuild}}
+       \"org/c/1/c-1.jar\" {:sha256 \"${zeros}\", :verdict :ancestor-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"${id}\", :commit \"${sha}\", :distance 4}
+       \"org/d/1/d-1.jar\" {:sha256 \"${zeros}\", :verdict :commit-match, :repo \"${repo}\", :branch \"master\", :commit \"${sha}\"}
+       \"org/e/1/e-1.jar\" {:sha256 \"${zeros}\", :verdict :reviewed-exception, :reason \"Frozen artifact without a source\"}
+       \"org/f/1/f-1.jar\" {:sha256 \"${zeros}\", :verdict :unexamined}
+       \"org/p/1/p-1.jar\" {:sha256 \"${zeros}\", :verdict :pgp, :signer \"${signer}\"}"
+
+# judge FILE DIR checks the stores of a directory against a lock.
+judge() { lock verify --lock "$1" --m2 "$2/m2" --gitlibs "$2/gitlibs" --tools "$2/tools"; }
+claims='  :pgp 2 (1 with an expired key), :source-match 1, :ancestor-match 1, :commit-match 1, :reviewed-exception 1, :unexamined 1'
+
+dir=$(stores verdicts)
+summary="${work}/claims"
+export GITHUB_STEP_SUMMARY="$summary"
+expect "one entry per verdict" 0 "2 jars, 1 git checkouts" judge "$judged" "$dir"
+unset GITHUB_STEP_SUMMARY
+for file in "${work}/log" "$summary"; do
+  check "${file} lacks the counts" grep -qxF -- "$claims" "$file"
+  check "${file} does not call the verdicts claims" grep -qF "Claimed verdicts of 7 Maven jars in ${judged}, which nothing here checks:" "$file"
+  for jar in c d e f; do
+    check "${file} lacks the weak entry ${jar}" grep -qF "  \"org/${jar}/1/${jar}-1.jar\" {:sha256" "$file"
+  done
+  check "${file} lists a strong entry as weak" bash -c "! grep -qE '\"org/[abp]/' '$file'"
+done
+expect "a version 1 lock" 0 "2 jars" judge "$good" "$dir"
+check "a version 1 lock claims verdicts" bash -c "! grep -q 'Claimed' '${work}/log'"
+
+printf x >> "${dir}/m2/org/a/1/a-1.jar"
+expect "a changed jar beside a strong verdict" 1 ":mvn :changed" judge "$judged" "$dir"
+check "a mismatch hides the claims" grep -qxF -- "$claims" "${work}/log"
+echo new > "${dir}/m2/org/b/2/b-2-extra.jar"
+expect "an unlisted jar beside verdicts" 1 ":mvn :unlisted" judge "$judged" "$dir"
+expect "no stores beside verdicts" 1 ":mvn :empty" judge "$judged" "${work}/nowhere"
+
+# refused NAME PATTERN BODY expects a lock whose one entry has this body to be
+# unreadable, with the path of the entry and PATTERN in the message. The cases
+# share nothing, so four run at a time; settle waits for them and reads them.
+refusals=0
+mkdir "${work}/refused"
+refused() {
+  local base="${work}/refused/${refusals}"
+  refusals=$((refusals + 1))
+  printf '%s\n' "$1" > "${base}.name"
+  printf '%s\n' "$2" > "${base}.pattern"
+  version2 "${base}.edn" "\"org/x/1/x-1.jar\" $3"
+  {
+    status=0
+    lock prepare --lock "${base}.edn" > "${base}.log" 2>&1 || status=$?
+    echo "$status" > "${base}.status"
+  } &
+  [ $((refusals % 4)) -ne 0 ] || wait
+}
+settle() {
+  local i=0 base
+  wait
+  while [ "$i" -lt "$refusals" ]; do
+    base="${work}/refused/${i}"
+    cases=$((cases + 1))
+    if [ "$(cat "${base}.status")" != 2 ] || ! grep -qF -- "$(cat "${base}.pattern")" "${base}.log" ||
+      ! grep -qF ':mvn "org/x/1/x-1.jar" ' "${base}.log"; then
+      fail "$(cat "${base}.name"): status $(cat "${base}.status"), want 2, the path and '$(cat "${base}.pattern")'"
+      head -n 30 "${base}.log"
+    fi
+    i=$((i + 1))
+  done
+}
+
+# entry FIELDS prints an entry with a digest and these fields.
+entry() { printf '{:sha256 "%s", %s}' "$zeros" "$1"; }
+
+source=":verdict :source-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"${id}\""
+ancestor=":verdict :ancestor-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"${id}\", :commit \"${id}\""
+refused "no verdict" "has no :verdict" "$(entry ":signer \"${signer}\"")"
+refused "a :tofu verdict" "unknown :verdict :tofu" "$(entry ':verdict :tofu')"
+refused "a :javap-equivalent verdict" "in the :reason of a :reviewed-exception" "$(entry ':verdict :javap-equivalent')"
+refused "a plain digest" "is not a map" "\"${zeros}\""
+refused "no digest" "lacks :sha256" "{:verdict :unexamined}"
+refused "a short digest" "as :sha256" "{:sha256 \"00\", :verdict :unexamined}"
+refused ":pgp without :signer" "lacks :signer" "$(entry ':verdict :pgp')"
+refused ":source-match without :tag-commit" "lacks :tag-commit" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"v1\"")"
+refused ":ancestor-match without :distance" "lacks :distance" "$(entry "$ancestor")"
+refused ":commit-match without :branch" "lacks :branch" "$(entry ":verdict :commit-match, :repo \"${repo}\", :commit \"${id}\"")"
+refused ":reviewed-exception without :reason" "lacks :reason" "$(entry ':verdict :reviewed-exception')"
+refused "an additional key" "does not take :reason" "$(entry ':verdict :unexamined, :reason "looks fine to me, honestly"')"
+refused "a short key id" "as :signer" "$(entry ':verdict :pgp, :signer "84E913A8E3A748C0"')"
+refused "a lower-case fingerprint" "as :signer" "$(entry ":verdict :pgp, :signer \"$(printf '%s' "$signer" | tr 'A-F' 'a-f')\"")"
+refused "a revoked key" "as :key" "$(entry ":verdict :pgp, :signer \"${signer}\", :key :revoked")"
+for url in ssh://git@github.com/acme/lib https://me@github.com/acme/lib "${repo}.git" "${repo}/" "${repo}?a=b" \
+  https://github.com https://GitHub.com/acme/lib https://github.com/x/../acme/lib; do
+  refused "the :repo ${url}" "as :repo" "$(entry ":verdict :source-match, :repo \"${url}\", :tag \"v1\", :tag-commit \"${id}\"")"
+done
+refused "a :tag that reads as an option" "as :tag" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"--upload-pack=x\", :tag-commit \"${id}\"")"
+refused "a :branch with a space" "as :branch" "$(entry ":verdict :commit-match, :repo \"${repo}\", :branch \"a b\", :commit \"${id}\"")"
+refused "an abbreviated :tag-commit" "as :tag-commit" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"ccccccc\"")"
+refused "a :distance of 0" "as :distance" "$(entry "${ancestor}, :distance 0")"
+refused "a :reason with a line break" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "twenty characters and\n::error::more"')"
+refused "a :reason with a bidirectional override" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "twenty characters and \u202E more"')"
+refused "a :reason of 19 characters" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "1234567890123456789"')"
+refused "a :rebuild that is no map" "is not a map" "$(entry "${source}, :rebuild true")"
+# bash 3.2 expands braces with a comma inside a quoted "$( )", hence the variables.
+no_jdk="${source}, :rebuild {:classes 3, :command \"x\", :classpath {}}"
+no_clojure="${source}, :rebuild {:classes 3, :command \"x\", :classpath {}, :jdk ${jdk}, :gensym-skip 0}"
+refused "a :rebuild without :jdk" "lacks :jdk" "$(entry "$no_jdk")"
+refused ":gensym-skip without :clojure" "only with :clojure" "$(entry "$no_clojure")"
+settle
+version2 "${work}/refused.edn" "\"org/\\u202Ex.jar\" $(entry ':verdict :unexamined')"
+expect "a path with a bidirectional override" 2 "as a path" lock prepare --lock "${work}/refused.edn"
+sed "s|\"org/a/1/a-1.jar\" .*|\"org/a/1/a-1.jar\" $(entry ':verdict :unexamined')|" "$good" > "${work}/mixed.edn"
+expect "a version 2 entry in a version 1 lock" 2 ":mvn does not map" lock prepare --lock "${work}/mixed.edn"
+
 # --- usage and unreadable locks
 
 expect "a missing lock" 2 "no lock at" lock verify --lock "${work}/none.edn"
 echo '{:version 1' > "${work}/broken.edn"
 expect "a lock that is no EDN" 2 "not readable EDN" lock verify --lock "${work}/broken.edn"
-sed 's/:version 1/:version 2/' "$good" > "${work}/later.edn"
-expect "a lock of a later version" 2 "this checker reads 1" lock verify --lock "${work}/later.edn"
+sed 's/:version 1/:version 3/' "$good" > "${work}/later.edn"
+expect "a lock of a later version" 2 "this checker reads 1 and 2" lock verify --lock "${work}/later.edn"
 expect "an unknown option" 2 "does not take --prune" lock verify --prune
 expect "no command" 2 "usage:" lock
 expect "the prepare commands" 0 "bb prepare" lock prepare --lock "$good"
@@ -343,6 +476,59 @@ expect "a prepare command of two lines" 2 "is one line" generate --lock "${work}
 check "a refused --prepare wrote a lock" test ! -e "${work}/lines.edn"
 expect "a prepare command that fails" 1 "failed with status 3" generate --lock "$fresh" --prepare "exit 3"
 expect "a resolve that yields no jar" 1 "resolved no jar" generate --lock "$fresh" --prepare true
+
+# --- generate with verdicts
+
+check "generate without --version did not write version 1" test "$(head -n 1 "$fresh")" = "{:version 1"
+
+# unexamined FILE JAR... checks that each jar stands there without a verdict.
+unexamined() {
+  local file=$1 jar
+  shift
+  for jar in "$@"; do
+    check "${file} lacks ${jar} as :unexamined" grep -qE "\"org/${jar}/1/${jar}-1.jar\" \{:sha256 \"[0-9a-f]{64}\", :verdict :unexamined\}" "$file"
+  done
+}
+
+two="${work}/two.edn"
+expect "generate --version 2 without a lock" 0 "wrote" generate --version 2 --lock "$two" --prepare "clojure resolve a" --prepare "bb resolve c"
+unexamined "$two" a c
+expect "a generated version 2 lock" 1 "Claimed verdicts of 2 Maven jars" judge "$two" "$dir"
+
+converted="${work}/converted.edn"
+{ echo ';; the license'; echo; cat "$fresh"; } > "$converted"
+expect "generate --version 2 on a version 1 lock" 0 "wrote" generate --version 2 --lock "$converted"
+check "the conversion changed more than the version" bash -c "{ echo ';; the license'; echo; cat '$two'; } | cmp - '$converted'"
+
+sum_a=$(sed -n 's/.*"org\/a\/1\/a-1.jar" {:sha256 "\([0-9a-f]*\)".*/\1/p' "$two")
+kept="\"org/a/1/a-1.jar\" {:sha256 \"${sum_a}\", :verdict :source-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"${id}\", :rebuild ${rebuild}}"
+reordered="\"org/a/1/a-1.jar\" {:tag-commit \"${id}\", :rebuild {:gensym-skip 0, :jdk {:vendor \"Eclipse Adoptium\", :major 25}, :clojure \"1.12.5\", :classpath {\"x.jar\" \"${zeros}\"}, :command \"clojure -T:build jar\", :classes 3}, :tag \"v1\", :verdict :source-match, :repo \"${repo}\", :sha256 \"${sum_a}\"}"
+sed "s|\"org/a/1/a-1.jar\" {[^}]*}|${reordered}|" "$two" > "${work}/by-hand.edn"
+hand="${work}/hand.edn"
+cp "${work}/by-hand.edn" "$hand"
+expect "generate with a new jar" 0 "wrote" generate --lock "$hand" --prepare "clojure resolve a" --prepare "bb resolve c" --prepare "bb resolve d"
+check "generate lost a verdict or its key order" grep -qF -- "$kept" "$hand"
+unexamined "$hand" c d
+cp "$hand" "${work}/before.edn"
+expect "generate twice with verdicts" 0 "wrote" generate --lock "$hand"
+check "a second generate changed the verdicts" cmp "${work}/before.edn" "$hand"
+expect "generate with less" 0 "wrote" generate --lock "$hand" --prepare "clojure resolve a" --prepare "bb resolve c"
+unexamined "$hand" d
+expect "generate --prune with verdicts" 0 "wrote" generate --lock "$hand" --prune
+check "--prune lost a verdict" grep -qF -- "$kept" "$hand"
+check "--prune kept a verdict nothing resolved" bash -c "! grep -q 'org/d/1' '$hand'"
+
+sed "s|${sum_a}|${zeros}|" "$hand" > "${work}/changed.edn"
+cp "${work}/changed.edn" "${work}/before.edn"
+expect "a changed digest beside a verdict" 1 ":mvn :changed" generate --lock "${work}/changed.edn"
+expect "a changed digest beside a verdict with --prune" 1 ":mvn :changed" generate --lock "${work}/changed.edn" --prune
+check "a refused generate wrote the verdicts" cmp "${work}/before.edn" "${work}/changed.edn"
+
+cp "$hand" "${work}/before.edn"
+expect "generate --version 1 on a version 2 lock" 2 "would drop its verdicts" generate --version 1 --lock "$hand"
+check "a refused --version wrote the lock" cmp "${work}/before.edn" "$hand"
+expect "generate --version 3" 2 "--version is 1 or 2" generate --version 3 --lock "$hand"
+expect "verify --version 2" 2 "does not take --version" lock verify --version 2
 
 echo "clojure-lock: ${cases} cases, ${failures} failed"
 [ "$failures" -eq 0 ]
