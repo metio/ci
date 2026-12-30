@@ -33,6 +33,7 @@ jobs:
       verify-changes: ${{ steps.paths.outputs.verify-changes }}
       release-paths: ${{ steps.paths.outputs.release-paths }}
       ci-full: ${{ steps.paths.outputs.ci-full }}
+      release-manifest: ${{ steps.paths.outputs.release-manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,6 +69,7 @@ jobs:
             echo "verify-changes=$(touches '^(\.github/workflows/verify\.yml$|test/verify-changes/)')"
             echo "release-paths=$(touches '^(\.github/workflows/(release|verify)\.yml$|[^/]+/action\.yml$|test/release-paths/)')"
             echo "ci-full=$(touches '^(\.github/workflows/(ci-full|verify)\.yml$|test/ci-full/)')"
+            echo "release-manifest=$(touches '^((release-manifest|test/release-manifest)/|\.github/workflows/verify\.yml$)')"
           } >> "$GITHUB_OUTPUT"
   ci-full:
     # Every check of this repository, through the workflow of this commit.
@@ -476,6 +478,42 @@ jobs:
           packages: yq
       - name: Check that release.yml lists every shipped directory
         run: bash test/release-paths/listed.sh
+  release-manifest:
+    # Both scripts serve signers and readers outside CI, macOS included, so
+    # their tests run under bash 3.2 as well as the runner's bash.
+    needs: [changes]
+    if: needs.changes.outputs.release-manifest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./breto # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          packages: jq
+      - name: Judge the examples and render candidates
+        run: |
+          bash test/release-manifest/check.sh
+          bash test/release-manifest/candidate.sh
+      - name: Do the same under bash 3.2
+        run: |
+          set -euo pipefail
+          # The jq on PATH is a breto script that needs breto; targets/ links the
+          # binary, which is static and so runs in the container.
+          jq=$(readlink -f "${BRETO_ENV_BIN}/../targets/jq")
+          [ -x "$jq" ] || { echo "::error::breto linked no jq binary at ${jq}"; exit 1; }
+          docker run --rm --network none \
+            --volume "${PWD}:/ci:ro" --volume "${jq}:/usr/local/bin/jq:ro" --workdir /ci \
+            docker.io/library/bash:3.2 bash -euc '
+              [ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ] || { echo "::error::this is bash ${BASH_VERSION}"; exit 1; }
+              bash test/release-manifest/check.sh
+              bash test/release-manifest/candidate.sh'
+      - uses: ./release-manifest # zizmor: ignore[self-repository] dogfoods the action of this commit
+        with:
+          command: check
+          manifest: test/release-manifest/examples/first
+          max-age: "99999"
   verify:
     # Single required check: mark only this one required in branch protection and
     # new jobs are covered automatically. Mirrors the pattern this repo gives
@@ -486,7 +524,7 @@ jobs:
        babashka-executable, leaks-probe, harper-probe,
        clojure-deps, clojure-deps-hit, clojure-test-shards, container-release, needs-release,
        maven-central-release, workflow-caches, downloads, detect-repo-type, verify-changes,
-       release-paths]
+       release-paths, release-manifest]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

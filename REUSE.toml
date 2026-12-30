@@ -13,3 +13,10 @@ path = "renovate.json"
 precedence = "override"
 SPDX-FileCopyrightText = "The ci Authors"
 SPDX-License-Identifier = "0BSD"
+
+# A manifest has no comment syntax, and a header would change the bytes judged.
+[[annotations]]
+path = "test/release-manifest/examples/**"
+precedence = "override"
+SPDX-FileCopyrightText = "The ci Authors"
+SPDX-License-Identifier = "0BSD"

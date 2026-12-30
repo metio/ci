@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+
+name: Release manifest
+description: >
+  Render the next unsigned release manifest from the releases of a list of
+  repositories, or check the format, the link and the age of a manifest. It
+  signs nothing, publishes nothing and judges no signature of a manifest.
+  Needs jq on PATH.
+
+inputs:
+  command:
+    description: candidate renders the next manifest, check judges one.
+    required: true
+  channel:
+    description: "candidate: the OWNER/REPO that publishes the manifests."
+    default: ${{ github.repository }}
+  repositories:
+    description: "candidate, required: path of the list, one line `<repo> <asset> <since>` per repository."
+    default: ""
+  exclusions:
+    description: "candidate: path of the exclusions, one line `<repo> <tag> <reason>` per release."
+    default: ""
+  settle:
+    description: "candidate: whole minutes from 1 between the instant of the manifest and the run."
+    default: "10"
+  directory:
+    description: "candidate: the output directory, which must be absent or empty."
+    default: ${{ runner.temp }}/release-manifest
+  token:
+    description: "candidate: the token for the GitHub API and release downloads."
+    default: ${{ github.token }}
+  manifest:
+    description: "check, required: path of the manifest."
+    default: ""
+  previous:
+    description: "check: path of the previous manifest, required unless the manifest has sequence 1."
+    default: ""
+  max-age:
+    description: "check, required: the age in whole hours beyond which a manifest is refused. It follows the cadence of the channel."
+    default: ""
+
+outputs:
+  directory:
+    description: "candidate: the directory holding the manifest and its evidence."
+    value: ${{ steps.candidate.outputs.directory }}
+  manifest:
+    description: "candidate: path of the unsigned manifest."
+    value: ${{ steps.candidate.outputs.manifest }}
+  sequence:
+    description: "candidate: the sequence of the manifest."
+    value: ${{ steps.candidate.outputs.sequence }}
+  entries:
+    description: "candidate: how many assets the manifest lists."
+    value: ${{ steps.candidate.outputs.entries }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        REPOSITORIES: ${{ inputs.repositories }}
+        MANIFEST: ${{ inputs.manifest }}
+        MAX_AGE: ${{ inputs.max-age }}
+      run: |
+        set -euo pipefail
+        need() { [ -n "$2" ] || { echo "::error::the command ${COMMAND} needs the input $1"; exit 1; }; }
+        case "$COMMAND" in
+          candidate) need repositories "$REPOSITORIES" ;;
+          check)
+            need manifest "$MANIFEST"
+            need max-age "$MAX_AGE"
+            ;;
+          *) echo "::error::the input command takes candidate or check"; exit 1 ;;
+        esac
+    - if: inputs.command == 'candidate'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+    - id: candidate
+      if: inputs.command == 'candidate'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CHANNEL: ${{ inputs.channel }}
+        REPOSITORIES: ${{ inputs.repositories }}
+        EXCLUSIONS: ${{ inputs.exclusions }}
+        SETTLE: ${{ inputs.settle }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: |
+        set -euo pipefail
+        bash "${GITHUB_ACTION_PATH}/candidate.sh" --channel "$CHANNEL" --repositories "$REPOSITORIES" \
+          ${EXCLUSIONS:+--exclusions "$EXCLUSIONS"} --settle "$SETTLE" --directory "$DIRECTORY"
+        {
+          echo "directory=${DIRECTORY}"
+          echo "manifest=${DIRECTORY}/manifest"
+          echo "sequence=$(sed -n 's/^sequence //p' "${DIRECTORY}/manifest")"
+          echo "entries=$(($(wc -l < "${DIRECTORY}/manifest") - 4))"
+        } >> "$GITHUB_OUTPUT"
+    - if: inputs.command == 'check'
+      shell: bash
+      env:
+        MANIFEST: ${{ inputs.manifest }}
+        PREVIOUS: ${{ inputs.previous }}
+        MAX_AGE: ${{ inputs.max-age }}
+      run: |
+        set -euo pipefail
+        bash "${GITHUB_ACTION_PATH}/check.sh" --max-age "$MAX_AGE" ${PREVIOUS:+--previous "$PREVIOUS"} "$MANIFEST"

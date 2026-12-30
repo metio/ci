@@ -22,3 +22,6 @@
 *.html          text
 *.xml           text
 *.rc            text
+
+# Release manifests are judged byte by byte, and some examples are broken on purpose.
+test/release-manifest/examples/** -text

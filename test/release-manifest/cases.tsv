@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: The ci Authors
+# SPDX-License-Identifier: 0BSD
+#
+# Release manifests a reader must accept or refuse. The columns are separated
+# by one tab: example, predecessor (- for none), clock, maximum age in hours,
+# verdict and reason. For a refused example check.sh's message holds the reason.
+first	-	2026-12-01T01:00:00Z	24	accept	sequence 1 without entries
+second-without-entries	first	2026-12-02T01:00:00Z	24	accept	a successor without entries
+second	first	2026-12-02T01:00:00Z	24	accept	tik before tik-store, since each part is its own key
+plus-in-tag	first	2026-12-02T01:00:00Z	24	accept	a tag with a plus sign
+second	first	2026-12-01T23:55:00Z	24	accept	300 seconds ahead of the clock
+second	first	2026-12-03T00:00:00Z	24	accept	exactly the maximum age
+path-order	first	2026-12-02T01:00:00Z	24	refuse	line 5 is out of order
+repeated-path	first	2026-12-02T01:00:00Z	24	refuse	line 6 repeats a path
+repeated-path-other-digest	first	2026-12-02T01:00:00Z	24	refuse	line 6 repeats a path
+crlf	-	2026-12-01T01:00:00Z	24	refuse	line 1 is not metio-release-manifest 1
+no-final-newline	-	2026-12-01T01:00:00Z	24	refuse	the bytes differ from the rendered manifest
+blank-line	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+nul-byte	first	2026-12-02T01:00:00Z	24	refuse	the bytes differ from the rendered manifest
+trailing-space	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+upper-case-digest	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+binary-marker	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+dot-dot	first	2026-12-02T01:00:00Z	24	refuse	line 5 names . or ..
+slash-in-tag	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+other-owner	first	2026-12-02T01:00:00Z	24	refuse	line 5 is not an entry
+leading-zero	first	2026-12-02T01:00:00Z	24	refuse	line 2 is not a sequence
+impossible-date	first	2026-12-02T01:00:00Z	24	refuse	line 3 is not a real date
+three-lines	first	2026-12-02T01:00:00Z	24	refuse	the header has fewer than 4 lines
+empty	-	2026-12-02T01:00:00Z	24	refuse	the header has fewer than 4 lines
+other-version	first	2026-12-02T01:00:00Z	24	refuse	line 1 is not metio-release-manifest 1
+first-with-previous	-	2026-12-02T01:00:00Z	24	refuse	sequence 1 names a previous manifest
+second-without-previous	first	2026-12-02T01:00:00Z	24	refuse	only sequence 1 has no previous manifest
+sequence-gap	first	2026-12-02T01:00:00Z	24	refuse	sequence 3 does not follow the previous manifest
+wrong-previous	first	2026-12-02T01:00:00Z	24	refuse	previous is not the digest of the previous manifest
+equal-instant	first	2026-12-02T01:00:00Z	24	refuse	the instant is not after the previous manifest's
+second	first	2026-12-01T23:54:59Z	24	refuse	the instant lies in the future
+second	first	2026-12-03T00:00:01Z	24	refuse	the manifest is older than 24 hours
+second	-	2026-12-02T01:00:00Z	24	refuse	sequence 2 needs its previous manifest
+second	crlf	2026-12-02T01:00:00Z	24	refuse	line 1 is not metio-release-manifest 1
