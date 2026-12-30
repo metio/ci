@@ -49,8 +49,15 @@ case "$1 $2" in
     done
     ;;
   "release download")
-    [ "$3 $5 $7 $8 ${10}" = "--repo --dir --clobber --pattern --" ] || { echo "gh stub: $*" >&2; exit 1; }
-    cp "$FIXTURES/$4/assets/${11}/$9" "$6/$9"
+    [ "$3 $5 $7" = "--repo --dir --clobber" ] || { echo "gh stub: $*" >&2; exit 1; }
+    for tag in "$@"; do :; done
+    from="$FIXTURES/$4/assets/$tag" to=$6
+    shift 7
+    while [ "$1" = --pattern ]; do
+      cp "$from/$2" "$to/$2"
+      shift 2
+    done
+    [ "$*" = "-- $tag" ] || { echo "gh stub: unexpected end: $*" >&2; exit 1; }
     ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -201,6 +208,7 @@ publish breto 3.0 2026-12-05T12:00:30Z breto breto_3.0_SHA256SUMS breto_3.0_SHA2
 run
 listed 1 none metio/breto/3.0/breto_3.0_SHA256SUMS metio/tik/1.10/SHA256SUMS metio/tik/1.9/SHA256SUMS metio/tik-store/1.0/SHA256SUMS
 if [ -e "${work}/out/previous" ]; then fail "sequence 1 has a previous file"; fi
+[ "$(grep -c '^release download' "$FIXTURES/calls")" -eq 4 ] || fail "a release took more than one download call"
 printf 'metio/breto/3.0/breto_3.0_SHA256SUMS\t2026-12-05T12:00:30Z\t2026-12-05T12:00:00Z\t14\t%s\n' \
   "$(echo "content of breto 3.0" | sha256)" > "${work}/want"
 head -n 1 "${work}/out/releases.tsv" | cmp -s - "${work}/want" || fail "releases.tsv starts with another line"

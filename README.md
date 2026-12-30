@@ -879,40 +879,59 @@ and releases published at or before `since` are left out. A line that starts
 with `#` is a comment:
 
 ```text
-ansible-wrapper SHA256SUMS 2026-11-01T15:23:14Z
-aro aro_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-breto breto_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-jaas jaas_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-kajero SHA256SUMS 2026-11-01T15:23:14Z
-krei krei_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-matrix-alertmanager-receiver matrix-alertmanager-receiver_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-packages packages_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-pasejo SHA256SUMS 2026-11-01T15:23:14Z
-pasejo-android SHA256SUMS 2026-11-01T15:23:14Z
-redclock SHA256SUMS 2026-11-01T15:23:14Z
-stageset-controller stageset-controller_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-terraform-provider-pasejo terraform-provider-pasejo_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-tik SHA256SUMS 2026-11-01T15:23:14Z
-toolchains toolchains_{version}_SHA256SUMS 2026-11-01T15:23:14Z
-yosql SHA256SUMS 2026-11-01T15:23:14Z
+ansible-wrapper SHA256SUMS 2027-01-01T00:00:00Z
+aro aro_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+breto breto_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+jaas jaas_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+kajero SHA256SUMS 2027-01-01T00:00:00Z
+krei krei_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+matrix-alertmanager-receiver matrix-alertmanager-receiver_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+packages packages_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+pasejo SHA256SUMS 2027-01-01T00:00:00Z
+pasejo-android SHA256SUMS 2027-01-01T00:00:00Z
+redclock SHA256SUMS 2027-01-01T00:00:00Z
+stageset-controller stageset-controller_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+terraform-provider-pasejo terraform-provider-pasejo_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+tik SHA256SUMS 2027-01-01T00:00:00Z
+toolchains toolchains_{version}_SHA256SUMS 2027-01-01T00:00:00Z
+yosql SHA256SUMS 2027-01-01T00:00:00Z
 ```
 
-Since that instant every release of these repositories carries its checksum
-file and the bundle `<asset>.bundle`. A candidate lists each release published
-after the instant of the previous manifest and at or before its own, which lies
-`settle` minutes before the run. Drafts and prereleases are left out.
+Set `since` to an instant shortly before the first run of the channel. Releases
+published at or before it stay uncovered for good. The earliest usable start is
+2026-11-01T15:23:14Z: every later release of these repositories carries its
+checksum file and the bundle `<asset>.bundle`.
+
+A candidate lists each release published after the instant of the previous
+manifest and at or before its own, which lies `settle` minutes before the run.
+Drafts and prereleases are left out.
+
+The start decides what the first run costs. A candidate spends 3 REST requests
+per release it judges, plus one per 100 releases of each repository and of the
+channel, and a few seconds per release. The default `GITHUB_TOKEN` allows
+1,000 REST requests per hour and repository. From the earliest start the 16
+repositories had 682 releases on 2026-12-30, about 2,000 requests, which that
+token cannot serve. A run that hits the limit writes nothing, and the next one
+starts over. An early start therefore needs a token with a higher limit in the
+input `token`, and a job timeout well above the 30 minutes of the example.
 
 A release is listed when its bundle verifies for the `release.yml` of its
 repository on `main`, and when the bundle was signed at most 600 seconds before
 and at most 60 seconds after the release was published. The second rule keeps an
 old checksum file and its bundle, which still verify, from passing as a new
-release. Somebody who can write releases can still swap two builds of one
-repository signed within 600 seconds of the publication, if the original is
-removed first or belongs to an earlier manifest.
+release.
+
+Two gaps remain for somebody who can write releases, both within 600 seconds of
+signing. They can swap two builds of one repository, if the original is removed
+first or belongs to an earlier manifest. They can also publish one checksum file
+and its bundle under a second tag. A candidate refuses a log entry it already
+lists, but does not compare with earlier manifests. Both tags are listed when
+the instant of a manifest falls between the two publications.
 
 One release that cannot be listed fails the whole candidate, after every release
-was judged and every problem reported. Run it again after a failed download. For
-a release that stays refused, add a line `<repo> <tag> <reason>` to the file
+was judged and every problem reported. A listing or download that still fails at
+the third attempt ends the run at once, without judging the rest: run it again.
+For a release that stays refused, add a line `<repo> <tag> <reason>` to the file
 `exclusions` names, and release again.
 
 #### Format

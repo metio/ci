@@ -119,13 +119,21 @@ has() {
   jq -e --arg name "$2" '.assets | index($name) != null' <<< "$1" > /dev/null
 }
 
-# download REPOSITORY TAG DIR ASSET fetches one asset. The pattern is a glob,
-# and no name that is_name accepts holds a wildcard.
+# download REPOSITORY TAG DIR ASSET... fetches assets of one release in one
+# call, since each call reads the release again and counts against the token's
+# rate limit. A pattern is a glob, and no name that is_name accepts holds a
+# wildcard.
 download() {
-  mkdir -p "$3"
-  retry /dev/null gh release download --repo "$1" --dir "$3" --clobber --pattern "$4" -- "$2" ||
-    die "cannot download $4 of $1 $2"
-  [ -f "$3/$4" ] || die "the download of $4 of $1 $2 left no file"
+  local repository=$1 tag=$2 dir=$3 asset
+  local patterns=()
+  shift 3
+  for asset in "$@"; do patterns+=(--pattern "$asset"); done
+  mkdir -p "$dir"
+  retry /dev/null gh release download --repo "$repository" --dir "$dir" --clobber "${patterns[@]}" -- "$tag" ||
+    die "cannot download $* of ${repository} ${tag}"
+  for asset in "$@"; do
+    [ -f "${dir}/${asset}" ] || die "the download of ${asset} of ${repository} ${tag} left no file"
+  done
 }
 
 # The list: one line "<repo> <asset> <since>" per repository.
@@ -246,8 +254,7 @@ judge() {
   has "$release" "$asset" || problem "${path}: the release lacks the asset"
   has "$release" "${asset}.bundle" || problem "${path}: the release lacks the bundle"
   if ! has "$release" "$asset" || ! has "$release" "${asset}.bundle"; then return 0; fi
-  download "metio/${repo}" "$tag" "$dir" "$asset"
-  download "metio/${repo}" "$tag" "$dir" "${asset}.bundle"
+  download "metio/${repo}" "$tag" "$dir" "$asset" "${asset}.bundle"
   if ! retry /dev/null cosign verify-blob "${dir}/${asset}" \
     --bundle "${dir}/${asset}.bundle" \
     --certificate-identity "https://github.com/metio/${repo}/.github/workflows/release.yml@refs/heads/main" \
