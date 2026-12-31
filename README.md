@@ -727,7 +727,12 @@ verdict, or with a missing, malformed or additional key, is unreadable and fails
   the same when a signing subkey changes. `:key :expired` notes a valid signature
   whose key has expired. A jar signed with a revoked key is a
   `:reviewed-exception`.
-- `:repo` is an https URL without user name, query, trailing slash or `.git`.
+- `:repo` is an https URL with a lower-case host and without user name, query,
+  trailing slash, `.git` or a `.` or `..` segment.
+- `:tag` and `:branch` are plain names, never an option, refspec, range or pattern
+  of git.
+- No text holds control or bidirectional characters, or `##[`, which a GitHub
+  runner reads as a command. The same goes for the path of a jar.
 - `:tag-commit` and `:commit` are whole commit ids, and `:tag-commit` is the commit
   a tag points at, not the tag object.
 - `:distance` is what `git rev-list --count <commit>..<tag-commit>` prints.

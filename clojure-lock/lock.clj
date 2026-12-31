@@ -273,14 +273,20 @@ generate only:
 
 (def text?
   "One line that shows a reader what it holds: \\p{C} has the control characters
-  and the bidirectional overrides, Zl and Zp the other line separators."
-  (every-pred (matches? #"[^\p{C}\p{Zl}\p{Zp}]+") (complement str/blank?)))
+  and the bidirectional overrides, Zl and Zp the other line separators. A GitHub
+  runner takes ##[ anywhere in a line for a command and may not print the line."
+  (every-pred (matches? #"[^\p{C}\p{Zl}\p{Zp}]+")
+              (complement str/blank?)
+              #(not (str/includes? % "##["))))
 
 (def commit? (matches? #"[0-9a-f]{40}"))
 
 (def ref-name?
-  "A leading - would be an option to the git a reader passes the name to."
-  (matches? #"[^\s\p{Z}\p{C}-][^\s\p{Z}\p{C}]*"))
+  "A name that the git a reader passes it to takes for nothing else: a leading -
+  is an option, a leading + or a : a refspec, .. a range, and the rest patterns
+  or revisions."
+  (every-pred (matches? #"[^\s\p{Z}\p{C}:?*\[^~\\]+")
+              #(not (re-find #"^[-+]|\.\.|@\{" %))))
 
 (defn repo-url?
   "An https URL in the one spelling that lets two entries be compared."
@@ -300,10 +306,13 @@ generate only:
 
 (defn rebuild-problem
   "Why a value is no recipe for rebuilding the classes of a jar, or nil."
-  [{:keys [classes command classpath jdk clojure gensym-skip] :as rebuild}]
+  [rebuild]
+  ;; Destructuring turns a list into a map, so map? has to see the value first.
   (if-not (map? rebuild)
     "is not a map"
-    (or (key-problem rebuild [:classes :command :classpath :jdk] [:clojure :gensym-skip])
+    (let [{:keys [classes command classpath jdk clojure gensym-skip]} rebuild]
+      (or
+        (key-problem rebuild [:classes :command :classpath :jdk] [:clojure :gensym-skip])
         (cond
           (not (pos-int? classes)) "needs a positive number as :classes"
           (not (text? command)) "needs one line of text as :command"
@@ -317,7 +326,7 @@ generate only:
           (and (contains? rebuild :gensym-skip) (not (contains? rebuild :clojure)))
           "takes :gensym-skip only with :clojure"
           (and (contains? rebuild :gensym-skip) (not (nat-int? gensym-skip)))
-          "needs a number of at least 0 as :gensym-skip"))))
+          "needs a number of at least 0 as :gensym-skip")))))
 
 (def fields
   "What each key of an entry holds: a predicate and its description."
@@ -335,8 +344,9 @@ generate only:
 
 (defn entry-problem
   "Why a value is no entry of a version 2 :mvn, or nil."
-  [{:keys [verdict rebuild] :as entry}]
-  (let [{:keys [required optional] :as known} (get (into {} verdicts) verdict)]
+  [entry]
+  (let [verdict (when (map? entry) (:verdict entry))
+        {:keys [required optional] :as known} (get (into {} verdicts) verdict)]
     (cond
       (not (map? entry)) "is not a map with :sha256 and :verdict"
       (not (contains? entry :verdict)) "has no :verdict"
@@ -351,7 +361,7 @@ generate only:
                       (str "has " (pr-str v) " as " k ", not " wanted))))
                 entry)
           (when (contains? entry :rebuild)
-            (some->> (rebuild-problem rebuild) (str "has a :rebuild that ")))))))
+            (some->> (rebuild-problem (:rebuild entry)) (str "has a :rebuild that ")))))))
 
 (defn mvn-problem
   "Why a value is no :mvn of a version 2 lock, or nil."
@@ -371,25 +381,26 @@ generate only:
 
 (defn lock-problem
   "Why a value is no lock, or nil."
-  [{:keys [version prepare tools mvn git] :as lock}]
-  (cond
-    (not (map? lock)) "it is not a map"
-    (not (contains? #{1 2} version))
-    (str "its :version is " (pr-str version) ", this checker reads 1 and 2")
-    (not= #{:version :prepare :tools :mvn :git} (set (keys lock)))
-    "its keys are not :version, :prepare, :tools, :mvn and :git"
-    (not (and (vector? prepare)
-              (every? #(and (string? %) (not (str/blank? %)) (not (re-find #"[\r\n]" %))) prepare)))
-    ":prepare is not a vector of one-line commands"
-    (not (digest-map? tools)) ":tools does not map paths to SHA-256 digests"
-    (and (= 1 version) (not (digest-map? mvn))) ":mvn does not map paths to SHA-256 digests"
-    (not (and (map? git)
-              (every? string? (keys git))
-              (every? #(and (map? %) (= [:tree] (keys %)) (string? (:tree %))
-                            (re-matches #"[0-9a-f]{40}" (:tree %)))
-                      (vals git))))
-    ":git does not map checkouts to {:tree id}"
-    (= 2 version) (mvn-problem mvn)))
+  [lock]
+  (let [{:keys [version prepare tools mvn git]} (when (map? lock) lock)]
+    (cond
+      (not (map? lock)) "it is not a map"
+      (not (contains? #{1 2} version))
+      (str "its :version is " (pr-str version) ", this checker reads 1 and 2")
+      (not= #{:version :prepare :tools :mvn :git} (set (keys lock)))
+      "its keys are not :version, :prepare, :tools, :mvn and :git"
+      (not (and (vector? prepare)
+                (every? #(and (string? %) (not (str/blank? %)) (not (re-find #"[\r\n]" %))) prepare)))
+      ":prepare is not a vector of one-line commands"
+      (not (digest-map? tools)) ":tools does not map paths to SHA-256 digests"
+      (and (= 1 version) (not (digest-map? mvn))) ":mvn does not map paths to SHA-256 digests"
+      (not (and (map? git)
+                (every? string? (keys git))
+                (every? #(and (map? %) (= [:tree] (keys %)) (string? (:tree %))
+                              (re-matches #"[0-9a-f]{40}" (:tree %)))
+                        (vals git))))
+      ":git does not map checkouts to {:tree id}"
+      (= 2 version) (mvn-problem mvn))))
 
 (defn read-lock [file]
   (when-not (fs/regular-file? file)
@@ -420,7 +431,8 @@ generate only:
        "}"))
 
 (defn render-entry
-  "An entry of :mvn as text, the same for equal entries."
+  "An entry of :mvn as text, the same for equal entries: a digest in version 1,
+  a map in version 2."
   [entry]
   (if (map? entry)
     (render-map entry-keys
@@ -442,12 +454,13 @@ generate only:
   [{:keys [version prepare tools mvn git]}]
   (let [block (fn [open lines close indent]
                 (str open (str/join (str "\n" (apply str (repeat indent " "))) lines) close))
-        entries (fn [m] (for [[k v] (into (sorted-map) m)] (str (pr-str k) " " (render-entry v))))]
+        entries (fn [m render-value]
+                  (for [[k v] (into (sorted-map) m)] (str (pr-str k) " " (render-value v))))]
     (str "{:version " version "\n"
          " :prepare " (block "[" (map pr-str prepare) "]" 11) "\n"
-         " :tools " (block "{" (entries tools) "}" 9) "\n"
-         " :mvn " (block "{" (entries mvn) "}" 7) "\n"
-         " :git " (block "{" (entries git) "}" 7) "}\n")))
+         " :tools " (block "{" (entries tools pr-str) "}" 9) "\n"
+         " :mvn " (block "{" (entries mvn render-entry) "}" 7) "\n"
+         " :git " (block "{" (entries git pr-str) "}" 7) "}\n")))
 
 ;; ------------------------------------------------------------- comparison
 
@@ -507,7 +520,8 @@ generate only:
 (defn render-claims
   "The verdicts of a version 2 lock as text: how many of each, and every weak
   entry. An entry stands behind two spaces and a quote, with its line breaks
-  escaped, so nothing in it starts a workflow command or ends a code block."
+  escaped, so nothing in it starts a :: command or ends a code block. text? and
+  ref-name? keep out ##[, which starts a command anywhere in a line."
   [lock mvn]
   (let [counts (frequencies (map :verdict (vals mvn)))
         expired (count (filter :key (vals mvn)))

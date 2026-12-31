@@ -347,6 +347,8 @@ refused "no verdict" "has no :verdict" "$(entry ":signer \"${signer}\"")"
 refused "a :tofu verdict" "unknown :verdict :tofu" "$(entry ':verdict :tofu')"
 refused "a :javap-equivalent verdict" "in the :reason of a :reviewed-exception" "$(entry ':verdict :javap-equivalent')"
 refused "a plain digest" "is not a map" "\"${zeros}\""
+refused "a list of numbers as an entry" "is not a map" "(1 2 3)"
+refused "a list of keys and values as an entry" "is not a map" "(:sha256 \"${zeros}\" :verdict :unexamined)"
 refused "no digest" "lacks :sha256" "{:verdict :unexamined}"
 refused "a short digest" "as :sha256" "{:sha256 \"00\", :verdict :unexamined}"
 refused ":pgp without :signer" "lacks :signer" "$(entry ':verdict :pgp')"
@@ -363,21 +365,34 @@ for url in ssh://git@github.com/acme/lib https://me@github.com/acme/lib "${repo}
   refused "the :repo ${url}" "as :repo" "$(entry ":verdict :source-match, :repo \"${url}\", :tag \"v1\", :tag-commit \"${id}\"")"
 done
 refused "a :tag that reads as an option" "as :tag" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"--upload-pack=x\", :tag-commit \"${id}\"")"
+for name in '+refs/heads/*:refs/heads/*' +v1 a:b 'a?' 'a*' 'a[b' 'a^' 'a~1' 'a\\b' a..b 'a@{1}' '##[debug]a'; do
+  refused "the :tag ${name}" "as :tag" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"${name}\", :tag-commit \"${id}\"")"
+done
+refused "a :branch that is a refspec" "as :branch" "$(entry ":verdict :commit-match, :repo \"${repo}\", :branch \"+a:b\", :commit \"${id}\"")"
 refused "a :branch with a space" "as :branch" "$(entry ":verdict :commit-match, :repo \"${repo}\", :branch \"a b\", :commit \"${id}\"")"
 refused "an abbreviated :tag-commit" "as :tag-commit" "$(entry ":verdict :source-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"ccccccc\"")"
 refused "a :distance of 0" "as :distance" "$(entry "${ancestor}, :distance 0")"
 refused "a :reason with a line break" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "twenty characters and\n::error::more"')"
 refused "a :reason with a bidirectional override" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "twenty characters and \u202E more"')"
+for char in 2028 2029; do
+  refused "a :reason with U+${char}" "as :reason" "$(entry ":verdict :reviewed-exception, :reason \"twenty characters and \\u${char} more\"")"
+done
+refused "a :reason with a runner command" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "twenty characters and ##[debug] more"')"
 refused "a :reason of 19 characters" "as :reason" "$(entry ':verdict :reviewed-exception, :reason "1234567890123456789"')"
 refused "a :rebuild that is no map" "is not a map" "$(entry "${source}, :rebuild true")"
 # bash 3.2 expands braces with a comma inside a quoted "$( )", hence the variables.
 no_jdk="${source}, :rebuild {:classes 3, :command \"x\", :classpath {}}"
 no_clojure="${source}, :rebuild {:classes 3, :command \"x\", :classpath {}, :jdk ${jdk}, :gensym-skip 0}"
+refused "a :rebuild that is a list" "is not a map" "$(entry "${source}, :rebuild (:classes 3)")"
 refused "a :rebuild without :jdk" "lacks :jdk" "$(entry "$no_jdk")"
 refused ":gensym-skip without :clojure" "only with :clojure" "$(entry "$no_clojure")"
 settle
 version2 "${work}/refused.edn" "\"org/\\u202Ex.jar\" $(entry ':verdict :unexamined')"
 expect "a path with a bidirectional override" 2 "as a path" lock prepare --lock "${work}/refused.edn"
+version2 "${work}/refused.edn" "\"org/##[debug]x.jar\" $(entry ':verdict :unexamined')"
+expect "a path with a runner command" 2 "as a path" lock prepare --lock "${work}/refused.edn"
+echo '(1 2 3)' > "${work}/refused.edn"
+expect "a lock that is a list" 2 "it is not a map" lock prepare --lock "${work}/refused.edn"
 sed "s|\"org/a/1/a-1.jar\" .*|\"org/a/1/a-1.jar\" $(entry ':verdict :unexamined')|" "$good" > "${work}/mixed.edn"
 expect "a version 2 entry in a version 1 lock" 2 ":mvn does not map" lock prepare --lock "${work}/mixed.edn"
 
@@ -499,6 +514,25 @@ converted="${work}/converted.edn"
 { echo ';; the license'; echo; cat "$fresh"; } > "$converted"
 expect "generate --version 2 on a version 1 lock" 0 "wrote" generate --version 2 --lock "$converted"
 check "the conversion changed more than the version" bash -c "{ echo ';; the license'; echo; cat '$two'; } | cmp - '$converted'"
+
+# A prepare command that makes the checkout in generate's empty store, laid out
+# as stores does it.
+cat > "${work}/git-dep" << EOF
+set -e
+git clone -q --bare '${origin}' "\${GITLIBS}/${bare#gitlibs/}"
+git -C "\${GITLIBS}/${bare#gitlibs/}" worktree add -q --detach "\${GITLIBS}/${checkout#gitlibs/}" '${sha}' 2> /dev/null
+EOF
+for format in 1 2; do
+  with_git="${work}/git-${format}.edn"
+  expect "generate version ${format} with a git checkout" 0 "wrote" generate --version "$format" --lock "$with_git" \
+    --prepare "clojure resolve a" --prepare "sh '${work}/git-dep'"
+  check "version ${format} lacks the tree of the checkout" grep -qF ":git {\"acme/lib/${sha}\" {:tree \"${tree}\"}}" "$with_git"
+  cp "$with_git" "${work}/before.edn"
+  expect "generate version ${format} over its git checkout" 0 "wrote" generate --lock "$with_git"
+  check "a second generate changed the git entry of version ${format}" cmp "${work}/before.edn" "$with_git"
+done
+expect "generate --version 2 on a lock with a git checkout" 0 "wrote" generate --version 2 --lock "${work}/git-1.edn"
+check "the conversion changed the git entry" cmp "${work}/git-1.edn" "${work}/git-2.edn"
 
 sum_a=$(sed -n 's/.*"org\/a\/1\/a-1.jar" {:sha256 "\([0-9a-f]*\)".*/\1/p' "$two")
 kept="\"org/a/1/a-1.jar\" {:sha256 \"${sum_a}\", :verdict :source-match, :repo \"${repo}\", :tag \"v1\", :tag-commit \"${id}\", :rebuild ${rebuild}}"
