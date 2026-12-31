@@ -16,6 +16,9 @@
 ;;
 ;; The stores are untrusted input. Nothing in them is loaded or run here, and
 ;; what git answers about a checkout counts only after its bytes were hashed.
+;;
+;; The verdicts of a version 2 lock are claims of whoever wrote the lock. Their
+;; form is checked and the weak ones are listed; whether they are true is not.
 (ns lock
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
@@ -37,6 +40,8 @@ generate only:
   --prepare CMD    a command that resolves what a build needs; repeatable,
                    the commands of the existing lock by default
   --prune          drop entries this resolve did not produce
+  --version N      the format to write, 1 or 2; that of the existing lock by
+                   default, 1 without one
   --bb FILE        the babashka to resolve with, the running one by default")
 
 (defn fail
@@ -245,25 +250,157 @@ generate only:
        (every? string? (keys m))
        (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %)) (vals m))))
 
+(def verdicts
+  "What an entry of :mvn may say about its jar, strongest first, with the keys
+  each verdict takes besides :sha256 and :verdict."
+  [[:pgp {:required [:signer] :optional [:key]}]
+   [:source-match {:required [:repo :tag :tag-commit] :optional [:rebuild]}]
+   [:ancestor-match {:required [:repo :tag :tag-commit :commit :distance] :optional [:rebuild]}]
+   [:commit-match {:required [:repo :branch :commit] :optional [:rebuild]}]
+   [:reviewed-exception {:required [:reason]}]
+   [:unexamined {}]])
+
+(def strong-verdicts #{:pgp :source-match})
+
+(def entry-keys
+  "The order an entry is written in."
+  [:sha256 :verdict :signer :key :repo :tag :tag-commit :branch :commit :distance :rebuild :reason])
+
+(def rebuild-keys [:classes :command :classpath :jdk :clojure :gensym-skip])
+
+(defn matches? [pattern]
+  #(and (string? %) (some? (re-matches pattern %))))
+
+(def text?
+  "One line that shows a reader what it holds: \\p{C} has the control characters
+  and the bidirectional overrides, Zl and Zp the other line separators. A GitHub
+  runner takes ##[ anywhere in a line for a command and may not print the line."
+  (every-pred (matches? #"[^\p{C}\p{Zl}\p{Zp}]+")
+              (complement str/blank?)
+              #(not (str/includes? % "##["))))
+
+(def commit? (matches? #"[0-9a-f]{40}"))
+
+(def ref-name?
+  "A name that the git a reader passes it to takes for nothing else: a leading -
+  is an option, a leading + or a : a refspec, .. a range, and the rest patterns
+  or revisions."
+  (every-pred (matches? #"[^\s\p{Z}\p{C}:?*\[^~\\]+")
+              #(not (re-find #"^[-+]|\.\.|@\{" %))))
+
+(defn repo-url?
+  "An https URL in the one spelling that lets two entries be compared."
+  [v]
+  (and ((matches? #"https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)+") v)
+       (not (str/ends-with? v ".git"))
+       (not-any? #{"." ".."} (str/split v #"/"))))
+
+(defn key-problem
+  "Why a map lacks a required key or has one it does not take, or nil."
+  [m required optional]
+  (let [missing (remove #(contains? m %) required)
+        extra (remove (set (concat required optional)) (keys m))]
+    (cond
+      (seq missing) (str "lacks " (str/join ", " (map pr-str missing)))
+      (seq extra) (str "does not take " (str/join ", " (map pr-str extra))))))
+
+(defn rebuild-problem
+  "Why a value is no recipe for rebuilding the classes of a jar, or nil."
+  [rebuild]
+  ;; Destructuring turns a list into a map, so map? has to see the value first.
+  (if-not (map? rebuild)
+    "is not a map"
+    (let [{:keys [classes command classpath jdk clojure gensym-skip]} rebuild]
+      (or
+        (key-problem rebuild [:classes :command :classpath :jdk] [:clojure :gensym-skip])
+        (cond
+          (not (pos-int? classes)) "needs a positive number as :classes"
+          (not (text? command)) "needs one line of text as :command"
+          (not (and (digest-map? classpath) (every? text? (keys classpath))))
+          "needs a map of paths to SHA-256 digests as :classpath"
+          (not (and (map? jdk) (= #{:major :vendor} (set (keys jdk)))
+                    (pos-int? (:major jdk)) (text? (:vendor jdk))))
+          "needs {:major number, :vendor text} as :jdk"
+          (and (contains? rebuild :clojure) (not (ref-name? clojure)))
+          "needs a version as :clojure"
+          (and (contains? rebuild :gensym-skip) (not (contains? rebuild :clojure)))
+          "takes :gensym-skip only with :clojure"
+          (and (contains? rebuild :gensym-skip) (not (nat-int? gensym-skip)))
+          "needs a number of at least 0 as :gensym-skip")))))
+
+(def fields
+  "What each key of an entry holds: a predicate and its description."
+  {:sha256 [(matches? #"[0-9a-f]{64}") "a SHA-256 digest"]
+   :signer [(matches? #"[0-9A-F]{40}|[0-9A-F]{64}")
+            "the whole fingerprint of a primary key, 40 or 64 upper-case hex digits"]
+   :key [#{:expired} ":expired, the only state of a key an entry may note"]
+   :repo [repo-url? "an https URL without user name, query, trailing slash or .git"]
+   :tag [ref-name? "a tag name"]
+   :tag-commit [commit? "a whole commit id"]
+   :branch [ref-name? "a branch name"]
+   :commit [commit? "a whole commit id"]
+   :distance [pos-int? "a number of commits, at least 1"]
+   :reason [#(and (text? %) (<= 20 (count (str/trim %)))) "one line of at least 20 characters"]})
+
+(defn entry-problem
+  "Why a value is no entry of a version 2 :mvn, or nil."
+  [entry]
+  (let [verdict (when (map? entry) (:verdict entry))
+        {:keys [required optional] :as known} (get (into {} verdicts) verdict)]
+    (cond
+      (not (map? entry)) "is not a map with :sha256 and :verdict"
+      (not (contains? entry :verdict)) "has no :verdict"
+      (= :javap-equivalent verdict)
+      "has the :verdict :javap-equivalent, which is no verdict; state it in the :reason of a :reviewed-exception"
+      (nil? known) (str "has the unknown :verdict " (pr-str verdict))
+      :else
+      (or (key-problem entry (concat [:sha256 :verdict] required) optional)
+          (some (fn [[k v]]
+                  (when-let [[valid? wanted] (fields k)]
+                    (when-not (valid? v)
+                      (str "has " (pr-str v) " as " k ", not " wanted))))
+                entry)
+          (when (contains? entry :rebuild)
+            (some->> (rebuild-problem (:rebuild entry)) (str "has a :rebuild that ")))))))
+
+(defn mvn-problem
+  "Why a value is no :mvn of a version 2 lock, or nil."
+  [mvn]
+  (if-not (map? mvn)
+    ":mvn is not a map"
+    (some (fn [[path entry]]
+            (if (text? path)
+              (some->> (entry-problem entry) (str ":mvn " (pr-str path) " "))
+              (str ":mvn has " (pr-str path) " as a path, not one line of text")))
+          mvn)))
+
+(defn mvn-digests
+  "The digests of :mvn by path, for either version of the lock."
+  [mvn]
+  (update-vals mvn #(if (map? %) (:sha256 %) %)))
+
 (defn lock-problem
   "Why a value is no lock, or nil."
-  [{:keys [version prepare tools mvn git] :as lock}]
-  (cond
-    (not (map? lock)) "it is not a map"
-    (not= 1 version) (str "its :version is " (pr-str version) ", this checker reads 1")
-    (not= #{:version :prepare :tools :mvn :git} (set (keys lock)))
-    "its keys are not :version, :prepare, :tools, :mvn and :git"
-    (not (and (vector? prepare)
-              (every? #(and (string? %) (not (str/blank? %)) (not (re-find #"[\r\n]" %))) prepare)))
-    ":prepare is not a vector of one-line commands"
-    (not (digest-map? tools)) ":tools does not map paths to SHA-256 digests"
-    (not (digest-map? mvn)) ":mvn does not map paths to SHA-256 digests"
-    (not (and (map? git)
-              (every? string? (keys git))
-              (every? #(and (map? %) (= [:tree] (keys %)) (string? (:tree %))
-                            (re-matches #"[0-9a-f]{40}" (:tree %)))
-                      (vals git))))
-    ":git does not map checkouts to {:tree id}"))
+  [lock]
+  (let [{:keys [version prepare tools mvn git]} (when (map? lock) lock)]
+    (cond
+      (not (map? lock)) "it is not a map"
+      (not (contains? #{1 2} version))
+      (str "its :version is " (pr-str version) ", this checker reads 1 and 2")
+      (not= #{:version :prepare :tools :mvn :git} (set (keys lock)))
+      "its keys are not :version, :prepare, :tools, :mvn and :git"
+      (not (and (vector? prepare)
+                (every? #(and (string? %) (not (str/blank? %)) (not (re-find #"[\r\n]" %))) prepare)))
+      ":prepare is not a vector of one-line commands"
+      (not (digest-map? tools)) ":tools does not map paths to SHA-256 digests"
+      (and (= 1 version) (not (digest-map? mvn))) ":mvn does not map paths to SHA-256 digests"
+      (not (and (map? git)
+                (every? string? (keys git))
+                (every? #(and (map? %) (= [:tree] (keys %)) (string? (:tree %))
+                              (re-matches #"[0-9a-f]{40}" (:tree %)))
+                        (vals git))))
+      ":git does not map checkouts to {:tree id}"
+      (= 2 version) (mvn-problem mvn))))
 
 (defn read-lock [file]
   (when-not (fs/regular-file? file)
@@ -285,17 +422,45 @@ generate only:
          str/join)
     ""))
 
+(defn render-map
+  "A map on one line with its keys in this order. render-value turns a key and
+  its value into the text of the value."
+  [order render-value m]
+  (str "{" (str/join ", " (for [k order :when (contains? m k)]
+                            (str (pr-str k) " " (render-value k (get m k)))))
+       "}"))
+
+(defn render-entry
+  "An entry of :mvn as text, the same for equal entries: a digest in version 1,
+  a map in version 2."
+  [entry]
+  (if (map? entry)
+    (render-map entry-keys
+                (fn [k v]
+                  (if (= :rebuild k)
+                    (render-map rebuild-keys
+                                (fn [k v]
+                                  (case k
+                                    :classpath (pr-str (into (sorted-map) v))
+                                    :jdk (render-map [:major :vendor] #(pr-str %2) v)
+                                    (pr-str v)))
+                                v)
+                    (pr-str v)))
+                entry)
+    (pr-str entry)))
+
 (defn render
   "The lock as text: sorted, one entry per line, so a diff names what changed."
-  [{:keys [prepare tools mvn git]}]
+  [{:keys [version prepare tools mvn git]}]
   (let [block (fn [open lines close indent]
                 (str open (str/join (str "\n" (apply str (repeat indent " "))) lines) close))
-        entries (fn [m] (for [[k v] (into (sorted-map) m)] (str (pr-str k) " " (pr-str v))))]
-    (str "{:version 1\n"
+        entries (fn [m render-value]
+                  (for [[k v] (into (sorted-map) m)] (str (pr-str k) " " (render-value v))))]
+    (str "{:version " version "\n"
          " :prepare " (block "[" (map pr-str prepare) "]" 11) "\n"
-         " :tools " (block "{" (entries tools) "}" 9) "\n"
-         " :mvn " (block "{" (entries mvn) "}" 7) "\n"
-         " :git " (block "{" (entries git) "}" 7) "}\n")))
+         " :tools " (block "{" (entries tools pr-str) "}" 9) "\n"
+         " :mvn " (block "{" (entries mvn render-entry) "}" 7) "\n"
+         " :git " (block "{" (entries git pr-str) "}" 7) "}\n")))
 
 ;; ------------------------------------------------------------- comparison
 
@@ -352,6 +517,37 @@ generate only:
         (spit summary (str "### " title "\n\n```clojure\n" text "```\n") :append true))
       1)))
 
+(defn render-claims
+  "The verdicts of a version 2 lock as text: how many of each, and every weak
+  entry. An entry stands behind two spaces and a quote, with its line breaks
+  escaped, so nothing in it starts a :: command or ends a code block. text? and
+  ref-name? keep out ##[, which starts a command anywhere in a line."
+  [lock mvn]
+  (let [counts (frequencies (map :verdict (vals mvn)))
+        expired (count (filter :key (vals mvn)))
+        weak (remove #(strong-verdicts (:verdict (val %))) (into (sorted-map) mvn))]
+    (str "Claimed verdicts of " (count mvn) " Maven jars in " lock ", which nothing here checks:\n"
+         "  " (str/join ", " (for [[verdict] verdicts
+                                    :let [n (counts verdict)]
+                                    :when n]
+                                (str verdict " " n
+                                     (when (and (= :pgp verdict) (pos? expired))
+                                       (str " (" expired " with an expired key)")))))
+         "\n"
+         (when (seq weak)
+           (str "Weak entries, which need the maintainer:\n"
+                (str/join (for [[path entry] weak]
+                            (str "  " (pr-str path) " " (render-entry entry) "\n"))))))))
+
+(defn report-claims
+  "Prints what a version 2 lock claims about its jars. It decides nothing."
+  [lock {:keys [version mvn]}]
+  (when (and (= 2 version) (seq mvn))
+    (let [text (render-claims lock mvn)]
+      (print text)
+      (when-let [summary (not-empty (System/getenv "GITHUB_STEP_SUMMARY"))]
+        (spit summary (str "### Claimed verdicts\n\n```text\n" text "```\n") :append true)))))
+
 ;; --------------------------------------------------------------- commands
 
 (defn running-bb []
@@ -400,9 +596,10 @@ generate only:
                      (without-empty {:mvn (if (and (empty? mvn) (seq (:mvn locked)))
                                              ;; The build resolved somewhere else.
                                              {:empty [m2]}
-                                             (diff-digests (:mvn locked) mvn))
+                                             (diff-digests (mvn-digests (:mvn locked)) mvn))
                                      :git (diff-git (:git locked) git)
                                      :tools (diff-tools (:tools locked) found-tools)}))]
+    (report-claims lock locked)
     (when (zero? code)
       (println (count mvn) "jars," (count git) "git checkouts and"
                (count (:files found-tools)) "deps.clj tools files match" lock)
@@ -448,9 +645,24 @@ generate only:
 (defn merge-entries [old new prune]
   (if prune new (merge old new)))
 
-(defn generate-command [{:keys [lock prepare prune bb]}]
+(defn merge-mvn
+  "The :mvn of a version 2 lock. A path the old lock has keeps its entry, whose
+  digest is the one found; whatever has no verdict is :unexamined."
+  [old digests prune]
+  (let [unexamined (fn [digest] {:sha256 digest :verdict :unexamined})
+        entries (update-vals old #(if (map? %) % (unexamined %)))]
+    (merge-entries entries
+                   (into {} (for [[path digest] digests]
+                              [path (get entries path (unexamined digest))]))
+                   prune)))
+
+(defn generate-command [{:keys [lock prepare prune bb version]}]
   (let [existing (when (fs/exists? lock) (read-lock lock))
+        version (or version (:version existing) 1)
         commands (vec (or (seq prepare) (:prepare existing)))]
+    (when (< version (:version existing 1))
+      (fail 2 (str lock " has version " (:version existing) ", and version " version
+                   " would drop its verdicts")))
     (when (empty? commands)
       (fail 2 "generate needs --prepare, since no existing lock names the commands"))
     (when-let [command (first (filter #(re-find #"[\r\n]" %) commands))]
@@ -475,7 +687,7 @@ generate only:
             ;; A new entry is what generate is for. Everything else, a changed
             ;; digest above all, is what the lock exists to catch.
             refused (without-empty
-                     {:mvn (dissoc (diff-digests (:mvn existing) mvn) :unlisted)
+                     {:mvn (dissoc (diff-digests (mvn-digests (:mvn existing)) mvn) :unlisted)
                       :git (let [diff (diff-git (:git existing) git)
                                  strays (into {} (filter (comp empty? val)) (:unlisted diff))]
                              (cond-> (dissoc diff :unlisted)
@@ -485,9 +697,10 @@ generate only:
         (when (zero? code)
           (spit (fs/file lock)
                 (str (header lock)
-                     (render {:prepare commands
+                     (render {:version version
+                              :prepare commands
                               :tools (merge-entries (:tools existing) (:files tools) prune)
-                              :mvn (merge-entries (:mvn existing) mvn prune)
+                              :mvn ((if (= 2 version) merge-mvn merge-entries) (:mvn existing) mvn prune)
                               :git (merge-entries (:git existing)
                                                   (update-vals git #(select-keys % [:tree]))
                                                   prune)})))
@@ -511,7 +724,7 @@ generate only:
 (def command-options
   {"tools" #{"--lock" "--tools"}
    "verify" (conj store-options "--lock")
-   "generate" #{"--lock" "--prepare" "--prune" "--bb"}
+   "generate" #{"--lock" "--prepare" "--prune" "--version" "--bb"}
    "prepare" #{"--lock"}})
 
 (defn parse-options [command args]
@@ -522,6 +735,10 @@ generate only:
       (fail 2 (str command " does not take " option "\n" usage))
       (= "--prune" option) (recur (assoc options :prune true) (rest args))
       (str/blank? value) (fail 2 (str option " needs a value\n" usage))
+      (= "--version" option)
+      (if (contains? #{"1" "2"} value)
+        (recur (assoc options :version (parse-long value)) more)
+        (fail 2 (str "--version is 1 or 2, not " (pr-str value) "\n" usage)))
       (= "--prepare" option) (recur (update options :prepare (fnil conj []) value) more)
       :else (let [k (keyword (subs option 2))]
               (recur (-> options (assoc k value) (assoc-in [:given k] true)) more)))))

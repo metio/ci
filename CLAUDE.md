@@ -34,7 +34,10 @@ the versioning live in one place. There is no application code here.
   mirror after the switch.
 - `clojure-lock/` — the dependency lock check: `lock.clj` compares the Maven
   repository, the tools.gitlibs checkouts and the deps.clj tools with a committed
-  `deps-lock.edn`, and generates that file from empty stores. `action.yml`,
+  `deps-lock.edn`, and generates that file from empty stores. It reads version 1
+  (digests) and version 2 (each Maven jar also has a verdict with evidence); a
+  verdict is a claim of the lock's author, checked for its form and never for its
+  truth, and changes no exit code. `action.yml`,
   `clojure-deps` (with `lock`) and the `lock` job of `clojure.yml` run it, always
   with its own `bb.edn` as `--config`. `test/clojure-lock/lock.sh` tests it
   offline and `workflow.sh` tests the job. After changing a dependency of
